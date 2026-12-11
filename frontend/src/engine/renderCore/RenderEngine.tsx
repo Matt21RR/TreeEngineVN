@@ -17,7 +17,7 @@ import RenList from "../engineComponents/RenList.ts";
 import { KeyboardTrigger, Trigger } from "../engineComponents/Trigger.ts";
 
 import { clipTextLines, decodeBase64Utf8, getStr, lambdaConverter, TextLine } from "../logic/Misc.ts";
-import EngTexture from "./EngTexture.ts";
+import TextureManager from "./TextureManager.ts";
 import { TextureAnim } from "../engineComponents/TextureAnim.ts";
 import { CodedRoutine } from "../engineComponents/CodedRoutine.ts";
 import ModelObject from "../engineComponents/ModelObject.ts";
@@ -193,7 +193,7 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
     this.gameVars = {};//Y guardar esto tambien
 
     //*Texture Fallback
-    this.textureManager = new TextureManager();
+    this.textureManager = new TextureManager(noImageTexture);
     this.audioManager = new AudioManager();
     this.modelManager = new ModelManager();
 
@@ -302,6 +302,7 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
       if(Object.keys(this.chaosInstance.scenes).length == 0){
         console.error("Script is empty");
       }else{
+        void this.textureManager.preloadScene(sceneId, this.chaosInstance);
         const commands = this.chaosInstance.scenes[sceneId].main;
         this.nodes = this.chaosInstance.scenes[sceneId].nodes;
         if(nodeId != ""){
@@ -519,6 +520,7 @@ Revisa la consola.`, timeout: 4000 });
 
         const drawLoopPre = performance.now();
         const textureManager = this.textureManager;
+        textureManager.beginFrame();
         for (let index = 0; index < objectsToRender; index++) {
           const gObjectProxy = this.renderingOrderRefs[index];
           const gObject: any = (gObjectProxy as any)._rawSelf ?? gObjectProxy;
@@ -526,7 +528,9 @@ Revisa la consola.`, timeout: 4000 });
           const renderingData = gObject.dimentionsPack;
 
           const modelId: string | null = (gObject as any)._model ?? null;
-          const texRef = modelId ? null : renderingData.solvedTexture ?? ( gObject._textureName ? textureManager.getTexture(gObject._textureName,this.engineTime) : null ); //Null works as false / not assigned
+          const ownTexture = modelId ? null : renderingData.solvedTexture ?? ( gObject._textureName ? textureManager.getTexture(gObject._textureName,this.engineTime) : null ); //Null works as false / not assigned
+          //Also for invisible objects (opacity 0): their texture is ready when they fade in
+          const texRef = ownTexture ? textureManager.resolve(gObject, ownTexture) : null;
           //fitContent texts already carry their layout; only resolve the string when needed
           const strRef = (gObject._text == null || renderingData.text.value) ? null : getStr(gObject._text);
 
@@ -837,70 +841,6 @@ Revisa la consola.`, timeout: 4000 });
         </div>
       </div>
     );
-  }
-}
-
-class TextureManager{
-  texturesList: RenList<EngTexture>
-  textureAnims: RenList<TextureAnim>
-
-  noImageTexture: EngTexture;
-
-  constructor(){
-    this.texturesList = new RenList();
-    this.textureAnims = new RenList();
-    this.setFallbackTexture()
-  }
-
-  cleaner(){
-    this.texturesList = new RenList();
-  }
-
-
-  private setFallbackTexture(){
-    const fallbackImage = new Image();
-    fallbackImage.crossOrigin = "Anonymous";
-    fallbackImage.src = noImageTexture;
-    fallbackImage.addEventListener('load',()=>{
-      (new EngTexture())
-        .instanceIt(fallbackImage,"engineNoImageTexture")
-        .then((shader)=>{
-          this.noImageTexture = shader;
-        })
-    });
-  }
-
-  loadTexture(indexPath:string, textureId=""){
-    return new Promise((resolve, reject)=>{
-      ResourceLoader.loadTexture(indexPath,textureId,this.texturesList.ids())
-        .then(shaderList => {
-          (shaderList as Array<any>).forEach(shaderExtructure => {
-            this.texturesList.push(shaderExtructure)
-          });
-          resolve(null);
-        })
-        .catch(reject);
-    });
-  }
-
-  isATextureAnim(id:string):boolean{
-    return this.textureAnims.exist(id);
-  }
-
-  getTexture(id: string, engineTime?: number):EngTexture{
-    if(this.textureAnims.exist(id)){
-      id = this.textureAnims.get(id).getTexture(engineTime || 0);
-    }
-    if(id){
-      return this.texturesList.get(id) ?? this.noImageTexture;
-    }else{
-      return this.noImageTexture;
-    }
-  }
-
-  getSolvedTexture(id: string):EngTexture{
-    if(id) return this.texturesList.get(id);
-    return this.noImageTexture;
   }
 }
 

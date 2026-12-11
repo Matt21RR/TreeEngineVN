@@ -2,9 +2,7 @@ import { Howl } from "howler";
 import EngTexture from "./EngTexture.ts";
 import { Dictionary } from "../../global.ts";
 import { GetAssetBaseURL, Request, RequestFile, RequestFileWithMime } from "../../backend.ts";
-import RenderMiscWebGPU from "./RenderMiscWebGPU.ts";
 import { base64ToBytesAsync } from "./GlbParser.ts";
-const RenderMisc = RenderMiscWebGPU;
 
 /** Carpetas de caches generadas de los modelos: `_lod` (LOD) y `_tex` (BC7). */
 export type ModelCacheDir = "_lod" | "_tex";
@@ -99,59 +97,33 @@ class ResourceLoader{
     })
   }
 
-  static loadTexture(indexPath:string, textureId:string, engineRegisteredTexturesList:Array<string>){
-    return new Promise(function (resolve, reject) {
-      RequestFile( indexPath )
-        .then(res => atob(res))
-        .then(res => JSON.parse(res))
-        .then(texturesData=>{
-          Promise.all(
-            Object.keys(texturesData)
-            .map(textureName=>{
-            if(engineRegisteredTexturesList.includes(textureName)){
-              return new Promise((resolveFile)=>{
-                console.warn(textureName + " already in engine.textureManager.texturesList");
-                resolveFile(null);
-              });
-            }else{
-              engineRegisteredTexturesList.push(textureName);
-              return new Promise((resolveFile)=>{
-                RequestFileWithMime(window.projectRoute + "textures/" + texturesData[textureName].replace("./",""))
-                  .then(resK=>{
-                    const image = new Image();
-                    image.crossOrigin = "Anonymous";
-                    image.src = resK;
-                    image.addEventListener('load',()=>{
-                      (new EngTexture())
-                      .instanceIt(image,textureName)
-                      .then((shader)=>{
-                          RenderMisc.getInstance().preloadImage(shader.getTexture(), textureName).then(()=>{
-                            resolveFile(shader);
-                          });
-                        });
-                    });
-                  })
-                  .catch(err=>{
-                    console.warn(err);
-                    resolveFile(null);
-                  })
-              })
-            }
-          }))
-          .then((resolutionList) => {
-            //* filter non-shader elements
-            resolutionList = resolutionList.filter((element)=>{return element != null});
-            resolve(resolutionList);
-          }).catch(reason =>{
-            console.error("===============================");
-            console.error("Error during textures load phase:");
-            console.error(reason);
-            console.error("===============================");
-            //sin resolver, la cadena de arranque de la escena quedaria colgada
-            resolve([]);
+  /** Registra las texturas del indice que falten: lee cada archivo y su tamaño, sin
+   *  decodificarlo ni subirlo a la GPU (ver TextureManager). Las que fallan se omiten. */
+  static async loadTexture(indexPath:string, registeredIds:Array<string>): Promise<EngTexture[]>{
+    try {
+      const index: Record<string, string> = JSON.parse(atob(await RequestFile(indexPath)));
+      const registered = new Set(registeredIds);
+      const textures = await Promise.all(Object.keys(index).filter((id) => !registered.has(id)).map(async (id) => {
+        try {
+          const dataUrl: string = await RequestFileWithMime(window.projectRoute + "textures/" + index[id].replace("./",""));
+          const image = new Image();
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error("imagen no valida"));
+            image.src = dataUrl;
           });
-        })
-      })
+          return new EngTexture().fromSource(await (await fetch(dataUrl)).blob(), image, id);
+        } catch (err) {
+          console.warn(`Texture '${id}' (${index[id]}) no se pudo cargar:`, err);
+          return null;
+        }
+      }));
+      return textures.filter((texture): texture is EngTexture => texture != null);
+    } catch (err) {
+      //sin resolver, la cadena de arranque de la escena quedaria colgada
+      console.error("Error during textures load phase:", err);
+      return [];
+    }
   }
 
   //*URL base del servidor local de ./game (backend Go). Cacheada: el primer

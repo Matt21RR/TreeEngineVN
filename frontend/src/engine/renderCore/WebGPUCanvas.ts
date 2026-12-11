@@ -997,6 +997,10 @@ export default class WebGPUCanvas {
     if (texture !== prev?.texture) this.registerTexture(id, texture, null, true);
   }
 
+  hasTexture(id: string): boolean {
+    return this.textureCache.has(id);
+  }
+
   /** Libera una textura del cache (no-op si no existe). */
   releaseTexture(id: string) {
     const entry = this.textureCache.get(id);

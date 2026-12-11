@@ -100,6 +100,12 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
   get framesDrawn(){
     return this.WebGPURendererInstance.framesDrawn;
   }
+  hasTexture(id: string): boolean{
+    return this.WebGPURendererInstance.hasTexture(id);
+  }
+  releaseTexture(id: string){
+    this.WebGPURendererInstance.releaseTexture(id);
+  }
   preloadImage(imagebitmap: ImageBitmap, imageId: string): Promise<void>{
     return new Promise((resolve)=>{
       this.WebGPURendererInstance.preloadImage(imagebitmap, imageId).then(resolve);

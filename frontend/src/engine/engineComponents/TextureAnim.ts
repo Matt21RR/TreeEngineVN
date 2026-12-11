@@ -18,6 +18,7 @@ class TextureAnim{
   }
 
   get id(){return this._id}
+  get list(): ReadonlyArray<string> {return this._list;}
 
   get duration() {return this._duration;}
   set duration(x) {this._duration = x;}
