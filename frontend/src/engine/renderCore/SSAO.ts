@@ -257,11 +257,17 @@ export default class SSAO {
     };
   }
 
+  /** Libera los targets (efecto apagado); ensureTargets los vuelve a crear. */
+  releaseTargets() {
+    for (const t of [this.amb, this.gPos, this.gNrm, this.hPos, this.hNrm, this.aoRaw, this.aoTmp, this.aoOut]) t?.texture.destroy();
+    this.amb = this.gPos = this.gNrm = this.hPos = this.hNrm = this.aoRaw = this.aoTmp = this.aoOut = null;
+  }
+
   /** Recrea los targets si cambia tamano o MSAA. */
   ensureTargets(w: number, h: number, samples: number) {
     if (this.gPos && this.w === w && this.h === h && this.samples === samples) return;
     this.ensureFullPipes(samples);
-    for (const t of [this.amb, this.gPos, this.gNrm, this.hPos, this.hNrm, this.aoRaw, this.aoTmp, this.aoOut]) t?.texture.destroy();
+    this.releaseTargets();
     const mk = (tw: number, th: number, format: GPUTextureFormat, sampleCount = 1): Target => {
       const texture = this.device.createTexture({
         size: [tw, th],

@@ -1,4 +1,5 @@
 import DualKawaseBlur from "./DualKawaseBlur.ts";
+import FrameSignature from "./FrameSignature.ts";
 import SSAO, { SSAO_AMB_FORMAT, SSAO_GBUF_FORMAT, SSAO_NRM_FORMAT, SSAO_OCT_WGSL } from "./SSAO.ts";
 import RgbSplit, { computeRgbSplitOffsets, RgbSplitOffsets, RgbSplitParams } from "./RgbSplit.ts";
 import { PACKED_VERTEX_BYTES, type PackedGlbModel } from "./GlbPacker.ts";
@@ -96,8 +97,29 @@ const MESH_MAT_TX = 24;
 const IDENTITY_TX: [number, number, number, number, number, number] = [1, 0, 0, 0, 1, 0];
 const MESH_MAT_BYTES = MESH_MAT_FLOATS * 4;
 
+/** Tiempo sin usar un efecto antes de liberar sus targets: una animacion que
+ *  pasa un momento por 0 no los recrea. */
+const IDLE_TARGETS_MS = 2000;
+
 export default class WebGPUCanvas {
   private device!: GPUDevice;
+  //*Cambia con cada init()/destroy(): un init que termina tarde se descarta
+  private initToken = 0;
+
+  //*Omitir el trabajo de GPU si el frame es identico al anterior (el navegador
+  //conserva la ultima imagen). Opcional: quien lea el canvas justo despues de
+  //render() necesita que se dibuje siempre.
+  skipUnchanged = false;
+  private signature = new FrameSignature();
+  //*Sube cuando cambia algo que la cola de dibujo no refleja: contenido de
+  //texturas, modelos, pipelines, bind groups.
+  private contentVersion = 0;
+  /** Frames enviados a la GPU desde el arranque (los omitidos no cuentan). */
+  framesDrawn = 0;
+  /** Fuerza a dibujar el proximo frame aunque nada haya cambiado. */
+  invalidate() {
+    this.contentVersion++;
+  }
   private context!: GPUCanvasContext;
   private format!: GPUTextureFormat;
 
@@ -193,6 +215,8 @@ export default class WebGPUCanvas {
 
   //*Post-proceso fullscreen: dual kawase blur (activado solo si blurRadius > 0)
   private dualKawase = new DualKawaseBlur();
+  //*Ultimo uso de los targets de cada efecto (0 = no hay nada que liberar)
+  private targetsUsedAt = { blur: 0, split: 0, bloom: 0, ao: 0 };
   private _blurRadius = 0;
 
   //*Post-proceso fullscreen: rgb split (activado si hay params con maxMag > 0)
@@ -266,8 +290,6 @@ export default class WebGPUCanvas {
     this.lightingValues[8] = x;
     this.lightingValues[9] = y;
     this.lightingValues[10] = z;
-    if (!this.device || !this.lightingBuffer) return;
-    this.device.queue.writeBuffer(this.lightingBuffer, 0, this.lightingValues);
   }
 
   //*Puntuales de escena (fase 1, sin sombras): se copian tal cual al uniform
@@ -291,8 +313,6 @@ export default class WebGPUCanvas {
       this.lightingValues[o + 6] = Math.max(fx(L?.b), 0);
       this.lightingValues[o + 7] = Math.max(fx(L?.intensity), 0);
     }
-    if (!this.device || !this.lightingBuffer) return;
-    this.device.queue.writeBuffer(this.lightingBuffer, 0, this.lightingValues);
   }
 
   //*Grid 3D de ayuda: solo guarda el estado/vista; los vértices se
@@ -381,8 +401,6 @@ export default class WebGPUCanvas {
   setMeshDebug(debug: { forceOpaque?: boolean; showAlpha?: boolean }) {
     this.meshDebug = { forceOpaque: !!debug.forceOpaque, showAlpha: !!debug.showAlpha };
     this.writePointMetaExtras();
-    if (!this.device || !this.lightingBuffer) return;
-    this.device.queue.writeBuffer(this.lightingBuffer, 0, this.lightingValues);
   }
 
   //*Tonemapping de mallas (solo modelos 3D: sprites/UI no pasan por aqui).
@@ -419,6 +437,7 @@ export default class WebGPUCanvas {
     out[base + 2] = -ca * ce;
   }
 
+  //*Los uniforms de luz y mundo se escriben una vez por frame, en render()
   private pushLightingUniform() {
     this.lightingValues[0] = this._lightingMode;
     this.lightingValues[1] = this._lightAmbient;
@@ -427,8 +446,6 @@ export default class WebGPUCanvas {
     this.lightDirInto(this.lightingValues, 4);
     this.lightingValues[7] = this._lightIntensity; // lightDir.w = intensidad direccional (PBR)
     this.lightingValues[11] = this._exposure;      // eye.w = exposicion (tonemapping de mallas)
-    if (!this.device || !this.lightingBuffer) return;
-    this.device.queue.writeBuffer(this.lightingBuffer, 0, this.lightingValues);
   }
 
   private effectiveAnisotropy(): number {
@@ -457,6 +474,7 @@ export default class WebGPUCanvas {
   }
 
   private rebuildSceneBindGroups() {
+    this.contentVersion++;
     for (const entry of this.textureCache.values()) {
       entry.bindGroup = this.device.createBindGroup({
         layout: this.texturePipeline.getBindGroupLayout(1),
@@ -568,19 +586,32 @@ export default class WebGPUCanvas {
   /** El dispositivo admite texturas BC (bc7-rgba-unorm). */
   supportsBC = false;
 
-  async init(context: GPUCanvasContext, opts?: { msaa?: 1 | 4 }) {
+  /**
+   * false = destroy() (u otro init) llego mientras se creaba el dispositivo: no
+   * queda nada que usar. publishDiag: exponer __GPU_DIAG (solo el motor; una
+   * vista previa taparia sus datos).
+   */
+  async init(context: GPUCanvasContext, opts?: { msaa?: 1 | 4; publishDiag?: boolean }): Promise<boolean> {
+    if (this.device) this.destroy();
+    const token = ++this.initToken;
     this.context = context;
     this.sampleCount = opts?.msaa === 1 ? 1 : 4;
     this.diag.sampleCount = this.sampleCount;
 
     const adapter = await navigator.gpu.requestAdapter();
+    if (token !== this.initToken) return false;
     const hasTimestamps = !!adapter?.features.has("timestamp-query");
     //*BC (BC7): texturas comprimidas de modelos (cache .tex). Escritorio: siempre.
     this.supportsBC = !!adapter?.features.has("texture-compression-bc");
     const requiredFeatures: GPUFeatureName[] = [];
     if (hasTimestamps) requiredFeatures.push("timestamp-query");
     if (this.supportsBC) requiredFeatures.push("texture-compression-bc");
-    this.device = await adapter!.requestDevice({ requiredFeatures });
+    const device = await adapter!.requestDevice({ requiredFeatures });
+    if (token !== this.initToken) {
+      device.destroy();
+      return false;
+    }
+    this.device = device;
     if (hasTimestamps) {
       this.ts = {
         querySet: this.device.createQuerySet({ type: "timestamp", count: 4 }),
@@ -605,8 +636,9 @@ export default class WebGPUCanvas {
     });
 
     //*Diagnostics hooks
-    (window as any).__GPU_DIAG = this.diag;
+    if (opts?.publishDiag !== false) (window as any).__GPU_DIAG = this.diag;
     this.device.lost.then((info) => {
+      if (info?.reason === "destroyed") return; //destroy(): esperado
       this.diag.deviceLost = String(info?.reason ?? "unknown");
       console.error("WebGPU device lost:", info);
     });
@@ -622,6 +654,100 @@ export default class WebGPUCanvas {
     this.dualKawase.init(this.device, this.format);
     this.bloomKawase.init(this.device, "rgba16float");
     this.rgbSplit.init(this.device, this.format);
+    return true;
+  }
+
+  /**
+   * Dibuja un frame vacio y espera a la GPU: la compilacion de shaders (~1 s en
+   * una integrada) congela los frames, y debe caer durante la carga y no sobre
+   * la primera animacion del guion. false = destroy() llego durante la espera.
+   */
+  async warmUp(): Promise<boolean> {
+    const token = this.initToken;
+    this.render();
+    await this.device.queue.onSubmittedWorkDone().catch(() => {}); //dispositivo perdido
+    return token === this.initToken;
+  }
+
+  /** Libera el dispositivo con toda su VRAM. El renderer queda listo para otro init(). */
+  destroy() {
+    this.initToken++;
+    //*destroy() del dispositivo libera todos sus buffers, texturas y pipelines
+    this.device?.destroy();
+    this.device = undefined as unknown as GPUDevice;
+    this.ts = null;
+    this.queue.length = 0;
+    this.textureCache.clear();
+    this.meshCache.clear();
+    this.meshLastDrawn.clear();
+    this.meshMaterialBindGroups.clear();
+    this.meshBgls = null;
+    this.whiteTextureId = null;
+    this.gridInfReady = false;
+    this.depthTexture = this.msaaColorTexture = this.bloomMsaaTexture = null;
+    this.depthView = this.msaaColorView = this.bloomMsaaView = null;
+    this.bloomOut = null;
+    this.bloomCompositeBg = null;
+    this.dualKawase = new DualKawaseBlur();
+    this.bloomKawase = new DualKawaseBlur();
+    this.rgbSplit = new RgbSplit();
+    this.ssao = new SSAO();
+    this.targetsUsedAt = { blur: 0, split: 0, bloom: 0, ao: 0 };
+    this.contentVersion++;
+  }
+
+  //*Libera los targets de post-proceso de los efectos apagados hace un rato.
+  //Corre tambien en los frames omitidos.
+  private releaseIdleTargets() {
+    const now = performance.now();
+    const used = this.targetsUsedAt;
+    const sweep = (key: keyof typeof used, active: boolean, free: () => void) => {
+      if (active) used[key] = now;
+      else if (used[key] > 0 && now - used[key] > IDLE_TARGETS_MS) {
+        free();
+        used[key] = 0;
+      }
+    };
+    sweep("blur", this._blurRadius > 0.05, () => this.dualKawase.destroy());
+    sweep("split", this.rgbSplitActive, () => this.rgbSplit.destroy());
+    sweep("ao", this.aoActive, () => this.ssao.releaseTargets());
+    sweep("bloom", this.bloomEnabled, () => {
+      this.bloomKawase.destroy();
+      this.bloomOut?.texture.destroy();
+      this.bloomOut = null;
+      this.bloomCompositeBg = null;
+    });
+  }
+
+  //*Todo lo que decide la imagen de este frame. Un ajuste nuevo del renderer
+  //debe sumarse aqui (o subir contentVersion) o no se vera hasta otro cambio.
+  private frameUnchanged(w: number, h: number): boolean {
+    const sig = this.signature;
+    sig.begin();
+    sig.num(this.contentVersion);
+    sig.num(w);
+    sig.num(h);
+    sig.list(this.worldDataValues);
+    sig.list(this.lightingValues);
+    sig.num(this._blurRadius);
+    sig.num(this.rgbSplitActive ? 1 : 0);
+    if (this.rgbSplitActive) sig.fields(this._rgbSplitOffsets);
+    sig.fields(this.bloom);
+    sig.fields(this.ao);
+    sig.num(this.lodMaxErrorPx);
+    sig.fields(this.meshDebug);
+    sig.num(this.gridState?.enabled && this.gridView ? 1 : 0);
+    if (this.gridState?.enabled && this.gridView) {
+      sig.fields(this.gridState);
+      sig.fields(this.gridView);
+    }
+    sig.num(this.queue.length);
+    for (const item of this.queue) {
+      sig.str(item.type);
+      if (item.type === "pattern") sig.str(item.mode);
+      sig.fields(item.params);
+    }
+    return sig.end();
   }
 
   setResolution(width: number, height: number) {
@@ -640,7 +766,6 @@ export default class WebGPUCanvas {
     this.worldDataValues[1] = yaw;
     this.worldDataValues[2] = roll;
     this.worldDataValues[3] = 0;
-    this.device.queue.writeBuffer(this.worldDataBuffer, 0, this.worldDataValues);
   }
 
   setWorldCameraPos(x: number, y: number) {
@@ -648,7 +773,6 @@ export default class WebGPUCanvas {
     this.worldDataValues[5] = y;
     this.worldDataValues[6] = 0;
     this.worldDataValues[7] = 0;
-    this.device.queue.writeBuffer(this.worldDataBuffer, 0, this.worldDataValues);
   }
 
   setDepthRange(near: number, maxZ: number) {
@@ -656,7 +780,6 @@ export default class WebGPUCanvas {
     this.worldDataValues[9] = 1 / Math.max(maxZ || 1, 1e-6);
     this.worldDataValues[10] = 0;
     this.worldDataValues[11] = 0;
-    this.device.queue.writeBuffer(this.worldDataBuffer, 0, this.worldDataValues);
   }
 
   private createBuffers() {
@@ -784,6 +907,10 @@ export default class WebGPUCanvas {
       console.warn(`WebGPUCanvas.preloadImage('${id}'): bitmap ${image?.width ?? "?"}x${image?.height ?? "?"} vacio (omitido).`);
       return;
     }
+    if (!this.device) {
+      console.warn(`WebGPUCanvas.preloadImage('${id}'): renderer sin dispositivo (omitido).`);
+      return;
+    }
     const mipLevelCount = Math.max(Math.floor(Math.log2(Math.max(image.width, image.height))) + 1, 1);
     //*srgb (texturas de color de modelos 3D): se almacena unorm (los mips se
     //generan igual que siempre) y se muestrea por una vista -srgb, de modo
@@ -808,6 +935,7 @@ export default class WebGPUCanvas {
   //concatenados, subidos tal cual (sin generar mips). Mismo registro y vistas
   //sRGB/lineal que preloadImage.
   preloadCompressedImage(tex: TexImageBC7, id: string, opts?: { srgb?: boolean }) {
+    if (!this.device) return; //destroy() durante la carga
     const texture = this.device.createTexture({
       size: [tex.width, tex.height],
       format: "bc7-rgba-unorm",
@@ -842,14 +970,15 @@ export default class WebGPUCanvas {
   //*Textura que cambia en caliente (texto rasterizado). Si ya existe con el
   //mismo tamano se reescribe en sitio (sin recrear bind groups); si no, se
   //crea y registra sin invalidar los bind groups de mallas (los ids de texto
-  //nunca los usa un material).
-  uploadDynamicTexture(id: string, source: HTMLCanvasElement | OffscreenCanvas, w: number, h: number) {
+  //nunca los usa un material). mips = false: se dibuja 1:1 y no los necesita.
+  uploadDynamicTexture(id: string, source: HTMLCanvasElement | OffscreenCanvas, w: number, h: number, mips = true) {
     if (!this.device || w <= 0 || h <= 0) return;
     this.dynamicUploads++;
-    const mipLevelCount = Math.max(Math.floor(Math.log2(Math.max(w, h))) + 1, 1);
+    this.contentVersion++;
+    const mipLevelCount = !mips ? 1 : Math.max(Math.floor(Math.log2(Math.max(w, h))) + 1, 1);
     const prev = this.textureCache.get(id);
     let texture: GPUTexture;
-    if (prev && prev.texture.width === w && prev.texture.height === h) {
+    if (prev && prev.texture.width === w && prev.texture.height === h && prev.texture.mipLevelCount === mipLevelCount) {
       texture = prev.texture;
     } else {
       texture = this.device.createTexture({
@@ -872,11 +1001,13 @@ export default class WebGPUCanvas {
   releaseTexture(id: string) {
     const entry = this.textureCache.get(id);
     if (!entry) return;
+    this.contentVersion++;
     entry.texture.destroy();
     this.textureCache.delete(id);
   }
 
   private registerTexture(id: string, texture: GPUTexture, srgbFormat: GPUTextureFormat | null, keepMeshBindGroups = false) {
+    this.contentVersion++;
     //*La vista cubre toda la cadena de mips: el sampler trilineal/anisotropico
     //elige el lod por derivadas (mejora angulos rasantes en pitch/yaw).
     const view = texture.createView(srgbFormat ? { format: srgbFormat } : undefined);
@@ -951,6 +1082,8 @@ export default class WebGPUCanvas {
     //*Si se recarga el mismo id, liberar primero lo anterior (incluidas
     //texturas cuyo indice ya no exista en la version nueva).
     if (this.meshCache.has(id)) this.unloadModel(id);
+    const device = this.device;
+    if (!device) return;
     //*baseColor y emisivo son sRGB en glTF (unicos mapas soportados).
     for (const [imgIdx, bmp] of bitmaps) {
       await this.preloadImage(bmp, `mdl:${id}:img${imgIdx}`, { srgb: true });
@@ -965,6 +1098,7 @@ export default class WebGPUCanvas {
       }
     }
     await this.ensureWhiteTexture();
+    if (this.device !== device) return; //destroy() durante la carga
 
     const vertexBuffer = this.device.createBuffer({
       size: Math.max(model.vData.byteLength, 4),
@@ -1057,6 +1191,7 @@ export default class WebGPUCanvas {
     let gpuBytes = vertexBuffer.size + indexBuffer.size + materialBuffer.size;
     gpuBytes += texBytes;
     this.meshCache.set(id, { vertexBuffer, indexBuffer, indexFormat: model.indexFormat, materialBuffer, materialBg, primitives, gpuBytes });
+    this.contentVersion++;
   }
 
   //*Error maximo de LOD en pantalla (px). 0 = siempre el original.
@@ -1082,6 +1217,7 @@ export default class WebGPUCanvas {
   //*Libera todo lo que preloadModel subio para `id`: buffers del modelo y
   //sus texturas `mdl:${id}:img*`. Los draws encolados con ese id se omiten.
   unloadModel(id: string) {
+    this.contentVersion++;
     const entry = this.meshCache.get(id);
     if (entry) {
       entry.vertexBuffer.destroy();
@@ -1202,8 +1338,23 @@ export default class WebGPUCanvas {
   }
 
   render() {
+    if (!this.device) { this.queue.length = 0; return; }
     const canvas = this.context.canvas as HTMLCanvasElement;
-    if (canvas.width === 0 || canvas.height === 0) return;
+    this.releaseIdleTargets();
+    if (canvas.width === 0 || canvas.height === 0) { this.queue.length = 0; return; }
+    if (this.skipUnchanged && this.frameUnchanged(canvas.width, canvas.height)) {
+      //*Siguen en pantalla aunque no se redibujen: sin esto el presupuesto de
+      //VRAM (ModelManager) descargaria modelos visibles.
+      const seenAt = performance.now();
+      for (const { type, params } of this.queue) {
+        if (type === "mesh" && this.meshCache.has(params.id!)) this.meshLastDrawn.set(params.id!, seenAt);
+      }
+      this.queue.length = 0;
+      return;
+    }
+    this.framesDrawn++;
+    this.device.queue.writeBuffer(this.worldDataBuffer, 0, this.worldDataValues);
+    this.device.queue.writeBuffer(this.lightingBuffer, 0, this.lightingValues);
     const encodeStart = performance.now();
     const tsSlot = this.ts ? this.ts.busy.indexOf(false) : -1;
 
@@ -1858,6 +2009,7 @@ export default class WebGPUCanvas {
   }
 
   private createPipelines() {
+    this.contentVersion++;
     const commonWGSLTransforms = `
       struct WorldData {
         rotation: vec4f,
@@ -3027,13 +3179,16 @@ export default class WebGPUCanvas {
       layout: this.gridInfPipeline.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: { buffer: this.gridUniformBuffer } }],
     });
+    const gridDevice = this.device;
     gridInfModule.getCompilationInfo().then((info) => {
+      if (this.device !== gridDevice) return;
       const errs = info.messages.filter((m) => m.type === "error");
       if (errs.length > 0) console.error("WGSL gridInf compilation errors:", errs);
       else if (info.messages.length > 0) console.warn("WGSL gridInf messages:", info.messages);
       //*Solo se usa el pipeline si compilo limpio: un shader invalido deja
       //el grid apagado en vez de invalidar todo el command buffer.
       this.gridInfReady = errs.length === 0;
+      this.contentVersion++;
     });
 
     //*Blit lineal para generar mipmaps (texturas rgba8unorm, sin blend ni depth).

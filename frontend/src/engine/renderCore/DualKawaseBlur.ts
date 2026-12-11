@@ -443,10 +443,12 @@ export default class DualKawaseBlur {
       if (chain) {
         chain.result.texture.destroy();
         for (const lvl of chain.levels) lvl.texture.destroy();
+        for (const u of [...chain.downUniforms, ...chain.upUniforms]) u.destroy();
         this[chainKey] = null;
       }
     }
-    this.composeLerpEntry = null;
+    this.composeLerpEntry = null; //su uniform es fijo (composeLerpUniform)
+    this.composeSimpleEntry?.uniform.destroy();
     this.composeSimpleEntry = null;
   }
 

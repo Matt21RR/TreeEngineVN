@@ -46,10 +46,12 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
   private currentFontSize = 18;
   private currentFontFamily = "Arial";
   private textRasterizer = new TextRasterizer({
-    upload: (id, source, w, h) => this.WebGPURendererInstance.uploadDynamicTexture(id, source, w, h),
+    upload: (id, source, w, h, mips) => this.WebGPURendererInstance.uploadDynamicTexture(id, source, w, h, mips),
     release: (id) => this.WebGPURendererInstance.releaseTexture(id),
     maxTextureSize: () => this.WebGPURendererInstance.maxTextureSize,
   });
+  //*Mundo girado (pitch/yaw de camara): el texto se ve en angulo
+  private worldTilted = false;
   private measureCtx: CanvasRenderingContext2D | null = null;
   private static instance: RenderMiscWebGPU;
   static getInstance(){
@@ -62,6 +64,7 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
     console.log("RenderMiscWebGPU instance created");
     super();
     RenderMiscWebGPU.instance = this;
+    this.WebGPURendererInstance.skipUnchanged = true;
   }
   //*MSAA: la preferencia se persiste (init la lee al arrancar) y, si el
   //renderer ya existe, se aplica en caliente.
@@ -77,13 +80,25 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
   get msaa(){
     return this.WebGPURendererInstance.msaa;
   }
-  init(ctx: GPUCanvasContext){
-    return new Promise((resolve)=>{
-      RenderMiscWebGPU.instance.WebGPURendererInstance.init(ctx, { msaa: RenderMiscWebGPU.preferredMsaa }).then(()=>{
-        RenderMiscWebGPU.instance.WebGPURendererInstance.setResolution(ctx.canvas.width, ctx.canvas.height);
-        resolve(0);
-      });
-    });
+  /** false = se llamo a destroy() antes de terminar (canvas desmontado). */
+  async init(ctx: GPUCanvasContext): Promise<boolean>{
+    const renderer = this.WebGPURendererInstance;
+    if(!await renderer.init(ctx, { msaa: RenderMiscWebGPU.preferredMsaa })) return false;
+    renderer.setResolution(ctx.canvas.width, ctx.canvas.height);
+    return renderer.warmUp();
+  }
+  /** Libera el dispositivo y toda su VRAM (canvas desmontado). Admite otro init(). */
+  destroy(){
+    this.WebGPURendererInstance.destroy();
+    this.textRasterizer.reset();
+  }
+  /** Dibuja el proximo frame aunque nada haya cambiado. */
+  invalidate(){
+    this.WebGPURendererInstance.invalidate();
+  }
+  /** Frames enviados a la GPU (los identicos al anterior se omiten). */
+  get framesDrawn(){
+    return this.WebGPURendererInstance.framesDrawn;
   }
   preloadImage(imagebitmap: ImageBitmap, imageId: string): Promise<void>{
     return new Promise((resolve)=>{
@@ -270,7 +285,8 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
       this.currentFontSize,
       this.currentFontFamily,
       fontColor,
-      this.currentFilter);
+      this.currentFilter,
+      !!object.pitch || !!object.yaw || (this.worldTilted && !object.ignoreWorldRotation));
     if(!quad) return;
     this.WebGPURendererInstance.queueImage({
       id: quad.id,
@@ -320,6 +336,7 @@ export default class RenderMiscWebGPU extends RenderMiscForDebug implements Rend
     return this.WebGPURendererInstance.dynamicUploads;
   }
   setWorldRotation(pitch: number, yaw: number, roll: number){
+    this.worldTilted = pitch !== 0 || yaw !== 0;
     this.WebGPURendererInstance.setWorldRotation(pitch, yaw, roll);
   }
   setWorldCameraPos(x: number, y: number){

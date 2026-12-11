@@ -52,6 +52,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 interface RenderEngineProps {
   aspectRatio?: string;
   showFps?: boolean;
+  /** FPS limit (default 60) */
+  fps?: number;
   developmentDeviceHeight?: number;
   avoidResizeBlackout?: boolean;
   setEngine?: (engine: RenderEngine,ExtendedObjects?:ExtendedObjects) => void;
@@ -67,6 +69,7 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
   aspectRatio: string;
   showFps: boolean;
   resizeTimeout: number;
+  firstResizeTimeout = 0;
   mounted: boolean;
   canvasRef: CanvasData;
   renderMisc = RenderMisc;
@@ -230,7 +233,7 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
       this.uiInstance = UI.getInstance();
       this.mounted = true;
       //* ASPECT RATIO
-      window.setTimeout(() => {
+      this.firstResizeTimeout = window.setTimeout(() => {
         this.displayResolutionCalc();
       }, 200);
 
@@ -255,6 +258,13 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
 
       this.displayObserver.observe(document.getElementById("display"+this.id) as Element)
     }
+  }
+  componentWillUnmount(){
+    this.mounted = false;
+    clearTimeout(this.resizeTimeout);
+    clearTimeout(this.firstResizeTimeout);
+    this.displayObserver?.disconnect();
+    this.inputManager.destroy();
   }
   entryPoint(){
     this.loadScript(window.projectRoute + "main.txt");
@@ -457,6 +467,7 @@ Revisa la consola.`, timeout: 4000 });
       <Canvas 
       displayResolution={this.state.engineDisplayRes}
       scale={1} 
+      fps={this.props.fps}
       showFps={this.showFps}
       engine={this}
       renderGraphics={(canvas)=>{
@@ -491,7 +502,8 @@ Revisa la consola.`, timeout: 4000 });
         const resolution = canvas.resolution;
 
         RenderMisc.clearCanvas(canvas.context);
-        RenderDebug.clearCanvas(window.debugContext);
+        canvas.object.beginOverlay(this.drawCollisionsMatrix || this.drawTriggers
+          || (this.drawObjectLimits && this.objectsToDebug.size > 0));
 
         this.noRenderedItemsCount = 0;
 

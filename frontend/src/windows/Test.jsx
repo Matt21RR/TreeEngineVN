@@ -30,7 +30,7 @@ class Test extends React.Component{
           <RenderEngine
             showFps
             developmentDeviceHeight={1080}
-            cyclesPerSecond={60}
+            fps={60}
             setEngine={(engine)=>{
               this.setState({ engine }, () => {
                 this.windowsEnvironment?.showSecondaryContent();

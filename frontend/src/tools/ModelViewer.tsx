@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 
 import { decodeGlbImages, type PackedGlbModel } from '../engine/renderCore/GlbPacker.ts';
 import { loadGlbPacked } from '../engine/renderCore/GlbWorkerClient.ts';
+import RenderMiscWebGPU from '../engine/renderCore/RenderMiscWebGPU.ts';
 import WebGPUCanvas from '../engine/renderCore/WebGPUCanvas.ts';
+
+/** Mismo tope que el motor (ModelManager.maxTextureSize). */
+const MAX_TEXTURE_SIZE = 2048;
+/** La vista previa solo gira despacio: no necesita el ritmo del monitor. */
+const FRAME_MS = 1000 / 30;
 
 interface ModelViewerProps {
   /** Bytes crudos del .glb (si no se pasa `model` ya parseado). */
@@ -64,6 +70,7 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
           return;
         }
         const { packed: m, bitmaps } = await loadGlbPacked(data, {
+          maxTextureSize: MAX_TEXTURE_SIZE,
           onProgress: (f) => { if (alive) setStatus(`cargando ${Math.round(f * 100)}%`); },
         });
         //el visor re-decodifica al subir a su propio device
@@ -85,7 +92,9 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
     if (!parsed) return;
     let alive = true;
     let raf = 0;
+    let visible = true;
     let observer: ResizeObserver | null = null;
+    let visibility: IntersectionObserver | null = null;
     let renderer: WebGPUCanvas | null = null;
     (async () => {
       try {
@@ -108,18 +117,19 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
         renderer = w;
         const ctx = canvas.getContext("webgpu");
         if (!ctx) { setStatus("sin WebGPU"); return; }
-        await w.init(ctx);
+        const ready = await w.init(ctx, { msaa: RenderMiscWebGPU.preferredMsaa, publishDiag: false });
+        if (!ready) return; //cerrado mientras se creaba el dispositivo
         w.setDepthRange(0.02, 10000);
         //*Origen de camara centrado (si no, c0 queda en (W/2,0) y la
         //correccion perspectiva cizalla en vertical).
         w.setWorldCameraPos(0.5, 0.5);
-        const bitmaps = await decodeGlbImages(parsed.images);
+        const bitmaps = await decodeGlbImages(parsed.images, MAX_TEXTURE_SIZE);
         try {
           await w.preloadModel("preview", parsed, bitmaps);
         } finally {
           for (const bmp of bitmaps.values()) bmp.close();
         }
-        if (!alive) { w.unloadModel("preview"); return; }
+        if (!alive) return;
         setStatus(reusedFromEngine.current ? "ok (motor)" : "ok");
         observer = new ResizeObserver(() => { fitCanvasToWrap(); });
         observer.observe(wrap);
@@ -132,7 +142,10 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
         let yaw = 0;
         let last = performance.now();
         const loop = (now: number) => {
-          if (!alive) return;
+          raf = 0;
+          if (!alive || !visible) return;
+          raf = requestAnimationFrame(loop);
+          if (now - last < FRAME_MS - 2) return;
           yaw += ((now - last) / 1000) * 0.6;
           last = now;
           const W = canvas.width, H = canvas.height;
@@ -143,9 +156,16 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
             depthZ: zc, depthP: ppu, ignoreWorldRotation: 0,
           });
           w.render();
-          raf = requestAnimationFrame(loop);
         };
-        raf = requestAnimationFrame(loop);
+        //*Parado mientras no se ve (ventana minimizada o fuera de la vista)
+        visibility = new IntersectionObserver((entries) => {
+          visible = entries[entries.length - 1].isIntersecting;
+          if (visible && raf === 0) {
+            last = performance.now();
+            raf = requestAnimationFrame(loop);
+          }
+        });
+        visibility.observe(wrap);
       } catch (e: any) {
         setStatus("error: " + String(e?.message ?? e).slice(0, 120));
       }
@@ -154,7 +174,8 @@ export default function ModelViewer({ data, model, engineModelId, snippetId, cla
       alive = false;
       cancelAnimationFrame(raf);
       observer?.disconnect();
-      if (renderer?.hasModel("preview")) renderer.unloadModel("preview");
+      visibility?.disconnect();
+      renderer?.destroy();
     };
   }, [parsed]);
 

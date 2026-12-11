@@ -1,5 +1,4 @@
 import React from "react";
-import { rAF } from "../logic/rAF.ts";
 import { RenderEngine } from "./RenderEngine.tsx";
 // const canvasType = "2d";
 const canvasType = "webgpu";
@@ -41,7 +40,6 @@ interface CanvasProps{
 
 class Canvas extends React.Component<CanvasProps>{
   id:string;
-  loopId:string;
   mounted:boolean;
 
   renderEngine:RenderEngine;
@@ -52,7 +50,16 @@ class Canvas extends React.Component<CanvasProps>{
   fpsCounter:number;
   scale:number;
 
-  interval:number;
+  //*Render loop: a single pending requestAnimationFrame at any time
+  private rafId = 0;
+  private nextFrameAt = 0;
+  private lastFrameAt = NaN;
+  private fpsStats = {since:0, promedio:0, drawn:0, drawnBase:0};
+
+  //*Debug overlay (auxCanvas): the FPS text is only rewritten a few times per second
+  private overlayAt = 0;
+  private overlayHadShapes = false;
+  private overlayRefresh = true;
 
   resolutionHeight:number;
   resolutionWidth:number;
@@ -61,7 +68,6 @@ class Canvas extends React.Component<CanvasProps>{
   canvasContext = null;
 
   stopEngine:boolean;
-  engineThreads:number;
   engineKilled:boolean;
 
   onLoad : (canvasData: CanvasData) => void;
@@ -77,7 +83,7 @@ class Canvas extends React.Component<CanvasProps>{
     super(props);
 
     if(props){
-      this.targetFps = (props.fps && props.fps > 0) ? props.fps : 24;//suggesed max fps = 24
+      this.targetFps = (props.fps && props.fps > 0) ? props.fps : 60;
       this.scale = props.scale ?? 1;//suggested scale for animated canvas = 0.55 | static canvas = 1
 
       this.renderEngine = props.engine;
@@ -90,15 +96,11 @@ class Canvas extends React.Component<CanvasProps>{
 
 
     this.id = "canvas"+performance.now();
-    this.loopId = "loop"+(performance.now()*Math.random()).toFixed(8).replaceAll(".","");
-    window.loopId = structuredClone(this.loopId);
     this.mounted = false;
 
     this.windowHasFocus = true;
 
     this.fpsCounter = 0;
-
-    this.interval = Math.round(1000 / this.targetFps);
 
     this.resolutionHeight = Math.floor(window.innerHeight * this.scale *window.devicePixelRatio);
     this.resolutionWidth = Math.floor(window.innerWidth * this.scale *window.devicePixelRatio); 
@@ -106,7 +108,6 @@ class Canvas extends React.Component<CanvasProps>{
     this.element = React.createRef() as React.RefObject<HTMLCanvasElement>;
   
     this.stopEngine = false;
-    this.engineThreads = 0;
     this.engineKilled = false;
 
     //*Debug
@@ -117,26 +118,39 @@ class Canvas extends React.Component<CanvasProps>{
 
   
   componentDidUpdate(){
-    const { width: resW, height: resH } = this.targetResolution();
-
-    if(!this.engineKilled){
-      const canvas = this.element.current;
-      if(canvas){
-        this.resolutionHeight = resH;
-        this.resolutionWidth = resW;
-        //set dimensions
-        canvas.width = this.resolutionWidth;
-        canvas.height = this.resolutionHeight;
-        this.fitToDevicePixels(canvas);
-        //set the reset function
-        this.onResize({
-          object:this,
-          context:this.canvasContext,
-          resolution:{width:this.resolutionWidth,height:this.resolutionHeight,scale:this.scale},
-          fps:{promedio:0,delta:0}
-        });
-      }
+    if(this.engineKilled) return;
+    const canvas = this.element.current;
+    if(!canvas) return;
+    const { width, height } = this.targetResolution();
+    //Assigning width/height reallocates the backbuffer even with the same value: only on a real change
+    const resized = canvas.width !== width || canvas.height !== height;
+    if(resized){
+      this.resolutionHeight = height;
+      this.resolutionWidth = width;
+      canvas.width = width;
+      canvas.height = height;
+      RenderMisc.invalidate();
     }
+    this.fitToDevicePixels(canvas);
+    if(resized){
+      //set the reset function
+      this.onResize({
+        object:this,
+        context:this.canvasContext,
+        resolution:{width:this.resolutionWidth,height:this.resolutionHeight,scale:this.scale},
+        fps:{promedio:0,delta:0}
+      });
+    }
+  }
+  componentWillUnmount(){
+    this.mounted = false;
+    this.stopLoop();
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    RenderMisc.destroy();
+  }
+  //The browser may discard the presented image of a hidden page: draw again when it comes back
+  private onVisibilityChange = () => {
+    if(!document.hidden) RenderMisc.invalidate();
   }
   componentDidMount(){
     if (!this.mounted) { 
@@ -171,7 +185,8 @@ class Canvas extends React.Component<CanvasProps>{
       if(canvas){
         this.canvasContext = canvas.getContext(canvasType);
         RenderMisc.init(this.canvasContext)
-        .then(()=>{
+        .then((ready)=>{
+          if(!ready || !this.mounted) return; //unmounted while the device was being created
           console.log("Canvas loaded", this.canvasContext);
           this.onLoad({
             object:this,
@@ -181,7 +196,8 @@ class Canvas extends React.Component<CanvasProps>{
             fps:{promedio:0,delta:0}}
           );
           //call engine
-          this.engine(this.loopId);
+          document.addEventListener("visibilitychange", this.onVisibilityChange);
+          this.startLoop();
         });
       }else{
         console.error("Error on the canvas reference");
@@ -247,11 +263,11 @@ class Canvas extends React.Component<CanvasProps>{
   resetEngine(){
     this.stopEngine = false;
     this.engineKilled = false;
-    this.engineThreads = 0;
     const { width: resW, height: resH } = this.targetResolution();
     this.resolutionHeight = resH;
     this.resolutionWidth = resW;
-    this.engine(this.loopId);
+    RenderMisc.invalidate();
+    this.startLoop();
   }
   private pushEngineError(processName:string,error: Error){
     const log = ((window as any).__ENGINE_ERRORS ??= []);
@@ -280,21 +296,58 @@ class Canvas extends React.Component<CanvasProps>{
     console.error(`Engine Killed due fatal error during ${processName} process`,error);
     debugger;
   }
-  // Engine starter
-  engine(loopId:string) {
-    if(loopId != this.loopId){
-      return;
+  //*Starts the loop, replacing the running one (there is never more than one)
+  startLoop(){
+    this.stopLoop();
+    this.nextFrameAt = 0;
+    this.lastFrameAt = NaN;
+    this.fpsCounter = 0;
+    this.fpsStats = {since:performance.now(), promedio:this.targetFps, drawn:0, drawnBase:RenderMisc.framesDrawn};
+    this.rafId = requestAnimationFrame(this.tick);
+  }
+  stopLoop(){
+    if(this.rafId !== 0) cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+  }
+  private tick = (vsync:number) => {
+    this.rafId = 0;
+    if(this.stopEngine) return;
+    this.rafId = requestAnimationFrame(this.tick);
+
+    //FPS limit. The due time advances by whole intervals, so 24 fps on a 60 Hz display averages 24
+    //(not 60/3). The 2% margin keeps "60 fps" from dropping frames on a 60.05 Hz display.
+    if(vsync < this.nextFrameAt - 1) return;
+    this.nextFrameAt = Math.max(this.nextFrameAt + 1000 / (this.targetFps * 1.02), vsync);
+
+    const now = performance.now();
+    const delta = isNaN(this.lastFrameAt) ? 0 : now - this.lastFrameAt;
+    this.lastFrameAt = now;
+
+    const stats = this.fpsStats;
+    if(now - stats.since > 1000){
+      stats.since = now;
+      stats.promedio = this.fpsCounter;
+      this.fpsCounter = 0;
+      stats.drawn = RenderMisc.framesDrawn - stats.drawnBase;
+      stats.drawnBase = RenderMisc.framesDrawn;
     }
-    if(!this.element){
-      console.error("element reference error");
-      this.element = React.createRef() as React.RefObject<HTMLCanvasElement>;
-    }
-    const canvas = this.element.current;
-    if(!canvas){
-      console.error("canvas reference error");
-      return;
-    }
-    let context = this.canvasContext;
+
+    if(this.windowHasFocus) this.totalEngineElapsedTime += delta;
+    this.runFrame({promedio:stats.promedio, delta:this.windowHasFocus ? delta : 0});
+  }
+  //*Clears the debug overlay when its content has to change. `shapes`: there are debug shapes to
+  //draw this frame (they follow the objects, so they are redrawn every frame).
+  beginOverlay(shapes:boolean){
+    const now = performance.now();
+    this.overlayRefresh = !this.showFps || shapes || this.overlayHadShapes || now - this.overlayAt >= 250;
+    this.overlayHadShapes = shapes;
+    if(!this.overlayRefresh) return;
+    this.overlayAt = now;
+    RenderDebug.clearOverlay(window.debugContext);
+  }
+  // Runs one engine cycle: events, animation and render
+  private runFrame(frameFps:{promedio:number,delta:number}) {
+    const context = this.canvasContext;
 
     let checkEvents = (fps:{promedio:number,delta:number}) => {
       try {
@@ -408,11 +461,11 @@ class Canvas extends React.Component<CanvasProps>{
       //*Tiempos de CPU del frame para herramientas/benchmark (ms).
       (window as any).__FRAME_STATS = { cpuTotalMs: total, orderingTime, renderingOrdTime, infoAdjudicationTime, drawingTime };
 
-      if(this.showFps){
+      if(this.showFps && this.overlayRefresh){
         const mouse = this.renderEngine.mouse;
 
         const fpsData: Array<string> = [
-          "FPS: "+fps.promedio,
+          "FPS: "+fps.promedio+" (drawn: "+this.fpsStats.drawn+")",
           "Interval: "+fps.delta.toFixed(4),
           "Mouse: x:"+mouse.x.toFixed(2)+" ,y:"+mouse.y.toFixed(2),
           "Res: "+this.resolutionWidth+"x"+this.resolutionHeight,
@@ -434,57 +487,13 @@ class Canvas extends React.Component<CanvasProps>{
         RenderDebug.canvasWriter(fpsData,{x:5,y:15},15,window.debugContext);
       }
     }
-    let promedio = this.targetFps;
-    let drawnFrames = 0, startTimer = window.performance.now(),maxCps = 0;
-    const draw = (engDelta:number,lId:string) => {       
-
-      if(engDelta <0){
-        debugger;
-      }
-
-      const operativeTimeStartedAt = performance.now();
-      if(this.stopEngine || this.engineThreads >1){
-        this.engineThreads--;
-        return;
-      }
-      
-      drawnFrames++;
-
-      if(performance.now()-startTimer >1000){
-        maxCps=drawnFrames-1;
-        startTimer = window.performance.now();  
-        drawnFrames=1;
-        promedio = this.fpsCounter;
-        this.fpsCounter = 0;
-      }
-
-      if(lId == this.loopId){
-        rAF.modelFour(draw,this.interval,operativeTimeStartedAt,lId);
-      }
-
-      if(this.windowHasFocus){
-        this.totalEngineElapsedTime += engDelta;   
-        checkEvents({promedio,delta:engDelta});
-      }else{
-        checkEvents({promedio,delta:0});
-      }
-    }
-
-    try { 
-      this.engineThreads++;
-      draw(0,loopId);
-    } catch (error) {
-      console.log("in line:"+ error.lineNumber);
-      console.log(error);
-    }
+    checkEvents(frameFps);
   }
   render(){
     return(
       <canvas 
         id={this.id}
         ref={this.element}
-        width={this.resolutionWidth}
-        height={this.resolutionHeight}
         className="pointer-events-none absolute top-0 left-0">
       </canvas>
     );

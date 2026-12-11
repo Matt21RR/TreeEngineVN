@@ -20,17 +20,19 @@ type Slot = {
   /** fontSize pedido en el frame anterior: igual al actual = el zoom termino */
   lastFontSize: number;
   lastUsedFrame: number;
+  /** La textura tiene mipmaps (texto en angulo) */
+  mips: boolean;
 };
 
 export type TextUploader = {
-  upload(id: string, source: HTMLCanvasElement, w: number, h: number): void;
+  upload(id: string, source: HTMLCanvasElement, w: number, h: number, mips: boolean): void;
   release(id: string): void;
   maxTextureSize(): number;
 };
 
 /** Ampliar mas de esto respecto al raster se veria borroso: re-rasterizar. */
 const MAX_UPSCALE = 1.1;
-/** Reducir hasta aqui lo cubren los mipmaps. */
+/** Reducir hasta aqui lo cubre el filtrado lineal (mas de la mitad). */
 const MIN_DOWNSCALE = 0.6;
 /** Frames sin uso antes de liberar la textura de un objeto. */
 const RELEASE_AFTER_FRAMES = 120;
@@ -65,7 +67,9 @@ export default class TextRasterizer {
     fontSize: number,
     fontFamily: string,
     color: string,
-    filter: string
+    filter: string,
+    /** Se ve en angulo (pitch/yaw): necesita mipmaps. De frente se dibuja 1:1. */
+    tilted = true
   ): TextQuad | null {
     if (fontSize <= 0 || boxWidth <= 0 || lines.length === 0) return null;
     if (lines.every(l => l.value.length === 0)) return null;
@@ -102,9 +106,9 @@ export default class TextRasterizer {
     //Zoom terminado (mismo fontSize que el frame anterior) pero dibujando un raster de otro
     //tamano: se veria escalado (borroso) para siempre. Re-rasterizar al tamano real.
     const settledOffSize = !!slot && fontSize === slot.lastFontSize && Math.abs(ratio - 1) > 0.001;
-    if (!slot || slot.contentKey !== contentKey || ratio > MAX_UPSCALE || ratio < MIN_DOWNSCALE || settledOffSize) {
-      if (!this.raster(id, lines, fontSize, fontFamily, color, filter, qx, qy, quadW, quadH)) return null;
-      this.slots.set(id, { contentKey, rasterFontSize: fontSize, lastFontSize: fontSize, lastUsedFrame: this.frame });
+    if (!slot || slot.contentKey !== contentKey || ratio > MAX_UPSCALE || ratio < MIN_DOWNSCALE || settledOffSize || (tilted && !slot.mips)) {
+      if (!this.raster(id, lines, fontSize, fontFamily, color, filter, qx, qy, quadW, quadH, tilted)) return null;
+      this.slots.set(id, { contentKey, rasterFontSize: fontSize, lastFontSize: fontSize, lastUsedFrame: this.frame, mips: tilted });
     } else {
       slot.lastUsedFrame = this.frame;
       slot.lastFontSize = fontSize;
@@ -123,7 +127,8 @@ export default class TextRasterizer {
     ox: number,
     oy: number,
     quadW: number,
-    quadH: number
+    quadH: number,
+    mips: boolean
   ): boolean {
     const ctx = this.getContext();
     if (!ctx || !this.canvas) return false;
@@ -153,8 +158,13 @@ export default class TextRasterizer {
     }
     ctx.filter = "none";
 
-    this.uploader.upload(id, this.canvas, w, h);
+    this.uploader.upload(id, this.canvas, w, h, mips);
     return true;
+  }
+
+  /** Olvida las texturas subidas (el dispositivo que las tenia ya no existe). */
+  reset() {
+    this.slots.clear();
   }
 
   /** Avanza el contador y libera las texturas de objetos que ya no dibujan texto. */

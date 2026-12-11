@@ -156,7 +156,6 @@ export default class RgbSplit {
       this.sceneTarget = next;
       this.bgCache.clear();
     }
-    this.intermediate = this.ensureTarget(this.intermediate, w, h);
     return this.sceneTarget!.view;
   }
 

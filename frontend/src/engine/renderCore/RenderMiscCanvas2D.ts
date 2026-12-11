@@ -5,7 +5,16 @@ import { RgbSplitParams } from "./RgbSplit.ts";
 import type { GridState, GridView } from "./GridHelper.ts";
 
 class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingContext2D>{
+  //*Whether the debug overlay has anything drawn (shared: several instances draw on the same canvas)
+  private static overlayUsed = false;
+  /** Clears the debug overlay only if something was drawn, so an empty layer is not recomposited. */
+  clearOverlay(ctx:CanvasRenderingContext2D | null){
+    if(!ctx || !RenderMiscForDebug.overlayUsed) return;
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    RenderMiscForDebug.overlayUsed = false;
+  }
   drawObjectLimits(ctx:CanvasRenderingContext2D, object: ObjectRenderingData, canvasResolution: {width:number, height:number}, cameraZ:number){
+    RenderMiscForDebug.overlayUsed = true;
       //draw image center
       ctx.lineWidth = 5;
       ctx.strokeStyle = object.z - cameraZ > 0 ? "green":"red";
@@ -38,6 +47,7 @@ class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingCont
    * @param resolution 
    */
   drawCollisionsMatrix(ctx:CanvasRenderingContext2D, resolution:{width:number, height:number}){
+    RenderMiscForDebug.overlayUsed = true;
     ctx.beginPath();
 
     ctx.strokeStyle = "blue";
@@ -67,6 +77,7 @@ class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingCont
    * @param object 
    */
   drawCollisionBox(ctx:CanvasRenderingContext2D, object: ObjectRenderingData){
+    RenderMiscForDebug.overlayUsed = true;
     ctx.strokeStyle = "red";
     ctx.fillStyle = "red";
     ctx.globalAlpha = .3;
@@ -92,6 +103,7 @@ class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingCont
    * @param object 
    */
   drawTrigger(ctx:CanvasRenderingContext2D, object: ObjectRenderingData){
+    RenderMiscForDebug.overlayUsed = true;
     ctx.strokeStyle = "blue";
     ctx.fillStyle = "blue";
     ctx.globalAlpha = .3;
@@ -118,6 +130,7 @@ class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingCont
    * Basic writer (ideal to write performance info)
    */
   canvasWriter(text:Array<string>, origin:{x:number,y:number}, lineHeight:number, ctx:CanvasRenderingContext2D){
+    RenderMiscForDebug.overlayUsed = true;
     // ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);//cleanning window
 
     ctx.font = "12px Consolas, monospace";
