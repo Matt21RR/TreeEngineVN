@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 
 import { Dictionary } from '../global.ts';
-import { RequestFile, ScanFiles } from '../../wailsjs/go/main/App.js';
+import { RequestFile, ScanFiles } from "../backend.ts";
 import { Button1, MenuButton } from './components/Buttons.tsx';
 import type { PackedGlbModel } from '../engine/renderCore/GlbPacker.ts';
 import { loadGlbPacked } from '../engine/renderCore/GlbWorkerClient.ts';
 import ResourceLoader from '../engine/renderCore/ResourceLoader.ts';
 import ModelViewer from './ModelViewer.tsx';
-import Swal from 'sweetalert2';
+import { alertDialog, errorDialog, textDialog, toast } from './components/dialogs/dialogs.tsx';
 
 interface ModelMeta {
   id: string;
@@ -62,10 +62,10 @@ export default function ModelsE({ engine }: { engine?: any }) {
 
   const scan = () => {
     ScanFiles("game/models", "model").then((e: any) => {
-      Swal.fire({
-        title: "Scan result for models",
-        html: `<textarea spellcheck="false" class="h-96 w-full border rounded-md overflow-y-auto resize-none bg-stone-50">${JSON.stringify(e, null, "\t")}</textarea>`,
-        width: "800px"
+      textDialog({
+        icon: "🧊",
+        title: "Resultado del escaneo de modelos",
+        text: JSON.stringify(e, null, "\t"),
       });
     });
   };
@@ -109,12 +109,12 @@ export default function ModelsE({ engine }: { engine?: any }) {
           //indice sin reiniciar). Carga perezosa: los modelos se cargan al
           //usarse; con modelManager.preloadAll se cargan todos ahora.
           if(!engine?.modelManager){
-            Swal.fire("Sin engine", "Abre una escena primero.", "warning");
+            alertDialog({ title: "Sin engine", message: "Abre una escena primero.", tone: "warning" });
             return;
           }
           engine.modelManager.prepare(configRoute)
-            .then(()=>Swal.fire("Indice de modelos actualizado", "", "success"))
-            .catch((e: any)=>Swal.fire("Error", String(e?.message ?? e).slice(0, 200), "error"));
+            .then(()=>toast({ tone: "success", message: "Índice de modelos actualizado" }))
+            .catch((e: any)=>errorDialog("Error actualizando el índice de modelos", e));
         }} />
         <div className='mx-2 my-auto flex flex-row'>
           <div className='border-2 border-gray-200 my-auto text-sm text-white'>

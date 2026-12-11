@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Howl } from "howler";
-import { RequestFile, RequestFileWithMime } from "../../../wailsjs/go/main/App.js";
+import { RequestFile, RequestFileWithMime } from "../../backend.ts";
 import { decodeBase64Utf8 } from "../../engine/logic/Misc.ts";
 import { ScriptDocument, allScopes, walkStatements } from "../../engine/interpretators/ScriptDocument.ts";
 import { stripQuotes } from "./instructionForms.ts";

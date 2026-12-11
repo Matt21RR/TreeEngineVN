@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Swal from "sweetalert2";
+import { confirmDialog } from "../components/dialogs/dialogs.tsx";
 import { NestedBlock, Statement, StatementKind, findLane, findScope, findStatementByKey } from "../../engine/interpretators/ScriptDocument.ts";
 import InstructionPalette from "../components/inputs/InstructionPalette.tsx";
 import { CardContext, StoryCardBody } from "./StoryCards.tsx";
@@ -433,10 +433,8 @@ export default function ChainView({ scopeKey, onBack, toolbarExtra }: { scopeKey
               onDelete={() => {
                 const statement = scope.statements[selected];
                 if (statement.kind == "DecisionInstruction" || statement.raw.length > 160) {
-                  Swal.fire({
-                    title: "¿Borrar esta instrucción?", text: summaryOf(statement), icon: "warning", showCancelButton: true,
-                    confirmButtonText: "Borrar", confirmButtonColor: "#dc2626", cancelButtonText: "Cancelar", background: "#171717", color: "#e5e5e5"
-                  }).then(result => result.isConfirmed && removeAt(selected));
+                  confirmDialog({ title: "¿Borrar esta instrucción?", message: summaryOf(statement), tone: "danger", confirmText: "Borrar" })
+                    .then(ok => ok && removeAt(selected));
                 } else {
                   removeAt(selected);
                 }

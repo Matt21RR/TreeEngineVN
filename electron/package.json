@@ -1,0 +1,63 @@
+{
+  "name": "treeengine-vn",
+  "productName": "TreeEngineVN",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TreeEngineVN (shell Electron para Linux)",
+  "author": "Matt21RR <portal2matr@gmail.com>",
+  "main": "main.js",
+  "scripts": {
+    "sidecar": "node build-sidecar.mjs",
+    "build:frontend": "npm --prefix ../frontend run build",
+    "dev": "node dev.mjs",
+    "start": "npm run sidecar && electron .",
+    "dist:linux": "npm run build:frontend && node build-sidecar.mjs linux && electron-builder --linux tar.gz",
+    "dist:linux-appimage": "npm run build:frontend && node build-sidecar.mjs linux && electron-builder --linux AppImage",
+    "dist:win-dir": "npm run build:frontend && node build-sidecar.mjs win && electron-builder --win dir"
+  },
+  "desktopName": "treeengine.desktop",
+  "build": {
+    "appId": "com.matt21rr.treeenginevn",
+    "productName": "TreeEngineVN",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "dist"
+      },
+      {
+        "from": "resources/${os}",
+        "to": ".",
+        "filter": [
+          "treeengine-backend*"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        "tar.gz"
+      ],
+      "category": "Game",
+      "extraFiles": [
+        { "from": "linux/TreeEngineVN.sh", "to": "TreeEngineVN.sh" }
+      ],
+      "syncDesktopName": true,
+      "executableName": "treeengine",
+      "icon": "../build/appicon.png"
+    },
+    "win": {
+      "icon": "../build/appicon.png"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0"
+  }
+}

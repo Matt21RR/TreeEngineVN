@@ -5,7 +5,7 @@ import {
 } from "reactflow";
 //@ts-ignore
 import "reactflow/dist/style.css";
-import Swal from "sweetalert2";
+import { confirmDialog } from "../components/dialogs/dialogs.tsx";
 import { Scope, findScope, scopeKeyOf } from "../../engine/interpretators/ScriptDocument.ts";
 import { FlowBox, collectIds } from "./flowModel.ts";
 import { computeLayout } from "./flowLayout.ts";
@@ -228,11 +228,10 @@ function FlowViewInner({ parse, layout, onLayoutChange, toolbarExtra }: FlowView
   }, [boxByKey, doc, text, layout, placed, flow, parse, actions, onLayoutChange, applyConnection]);
 
   // ── context menus ──
-  const confirmDelete = (what: string) => Swal.fire({
-    title: `¿Borrar ${what}?`, text: "Se eliminan sus instrucciones del script (puedes deshacer con Ctrl+Z).",
-    icon: "warning", showCancelButton: true, confirmButtonText: "Borrar", confirmButtonColor: "#dc2626", cancelButtonText: "Cancelar",
-    background: "#171717", color: "#e5e5e5"
-  }).then(result => result.isConfirmed);
+  const confirmDelete = (what: string) => confirmDialog({
+    title: `¿Borrar ${what}?`, message: "Se eliminan sus instrucciones del script (puedes deshacer con Ctrl+Z).",
+    tone: "danger", confirmText: "Borrar"
+  });
 
   const scopeMenu = (scope: Scope, x: number, y: number) => {
     const isNode = scope.type == "node";

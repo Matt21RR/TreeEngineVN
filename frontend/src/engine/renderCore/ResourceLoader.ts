@@ -1,7 +1,7 @@
 import { Howl } from "howler";
 import EngTexture from "./EngTexture.ts";
 import { Dictionary } from "../../global.ts";
-import { Request, RequestFile, RequestFileWithMime } from "../../../wailsjs/go/main/App.js";
+import { GetAssetBaseURL, Request, RequestFile, RequestFileWithMime } from "../../backend.ts";
 import RenderMiscWebGPU from "./RenderMiscWebGPU.ts";
 import { base64ToBytesAsync } from "./GlbParser.ts";
 const RenderMisc = RenderMiscWebGPU;
@@ -160,11 +160,7 @@ class ResourceLoader{
   private static assetBaseURL: Promise<string> | null = null;
   static getAssetBaseURL(): Promise<string>{
     if(!ResourceLoader.assetBaseURL){
-      ResourceLoader.assetBaseURL = (async () => {
-        const mod: any = await import("../../../wailsjs/go/main/App.js");
-        if(typeof mod.GetAssetBaseURL !== "function") throw new Error("sin servidor de assets");
-        return await mod.GetAssetBaseURL();
-      })();
+      ResourceLoader.assetBaseURL = GetAssetBaseURL();
     }
     return ResourceLoader.assetBaseURL;
   }

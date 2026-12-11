@@ -118,6 +118,8 @@ export function FloatingMenu({ x, y, title, items, onClose }: {
   return (
     <div
       ref={ref}
+      //*Marks an open layer that owns Esc (the file viewer won't close while it exists)
+      data-esc-layer=""
       className="fixed z-[100] min-w-56 max-w-80 rounded-lg border border-neutral-600 bg-neutral-900/95 backdrop-blur shadow-2xl shadow-black/60 py-1 text-[12px] text-neutral-200"
       style={{ left: Math.min(x, window.innerWidth - 300), top: Math.min(y, window.innerHeight - 40 - items.length * 34) }}
       onContextMenu={e => e.preventDefault()}

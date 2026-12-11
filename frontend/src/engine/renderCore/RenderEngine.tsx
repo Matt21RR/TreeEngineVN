@@ -37,9 +37,9 @@ import { displayResolutionCalc, generateObjectsDisplayDimentions, SharedDisplayC
 import UI from "./UI.tsx";
 import Actor from "../engineComponents/Actor.ts";
 import { CameraData } from "./RenderEngine.d.tsx";
-import Swal from "sweetalert2";
+import { toast } from "../../tools/components/dialogs/dialogs.tsx";
 import { Dictionary } from "../../global.ts";
-import { RequestFile } from "../../../wailsjs/go/main/App.js";
+import { RequestFile } from "../../backend.ts";
 import StageMark from "../engineComponents/StageMark.ts";
 
 interface RenderEngineProps {
@@ -296,23 +296,8 @@ export class RenderEngine extends React.Component<RenderEngineProps, RenderEngin
       }
       this.setState({ isReady: true });
     } catch (error) {
-      let timerInterval: number;
-      Swal.fire({
-        title: "Error running the script",
-        html: "check the console!",
-        timer: 1500,
-        timerProgressBar: true,
-        didOpen: () => {
-          Swal.showLoading();
-          const timer = Swal.getPopup()!.querySelector("b");
-          timerInterval = setInterval(() => {
-            timer!.textContent = `${Swal.getTimerLeft()}`;
-          }, 100);
-        },
-        willClose: () => {
-          clearInterval(timerInterval);
-        }
-      });
+      toast({ tone: "error", title: "Error al ejecutar el script", message: `${String(error?.message ?? error).slice(0, 200)}
+Revisa la consola.`, timeout: 4000 });
       console.warn(this.chaosInstance.scenes);
       console.error(error.message);
       console.error(error.stack);

@@ -1,0 +1,3 @@
+# Los scripts de shell deben conservar LF aunque se clonen en Windows
+# (setup.sh se ejecuta tambien desde WSL sobre el mismo checkout).
+*.sh text eol=lf

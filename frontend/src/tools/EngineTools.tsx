@@ -2,19 +2,21 @@ import React, { useEffect, useReducer, useState } from "react";
 import { InputList} from "./components/InputList.tsx";
 import { RenderEngine } from "../engine/renderCore/RenderEngine.tsx";
 import InputCheck from "./components/inputs/InputCheck.tsx";
-import { FileExists, ScanFiles, ToggleFullscreen } from "../../wailsjs/go/main/App.js";
+import { AssetIndexType, FileExists, PlanAssetIndexSync, SyncReport, ToggleFullscreen } from "../backend.ts";
+import AssetSyncDialog from "./components/AssetSyncDialog.tsx";
 import { Button1, IconButton } from "./components/Buttons.tsx";
 import { sequencedPromiseWithResult } from "../engine/interpretators/new.ts";
-import Swal from "sweetalert2";
+import { errorDialog, toast } from "./components/dialogs/dialogs.tsx";
 import RenderMiscWebGPU from "../engine/renderCore/RenderMiscWebGPU.ts";
 
-function KeyFilesControls(){
+function KeyFilesControls(props:{engine?: RenderEngine | null}){
     const [filesExist, setFilesExist] = useState<Map<string,KeyFileInfo>>( new Map ( [
     ["./game/main.txt", {exist:false, scanable:false, scanType:null}],
     ["./game/textures/textures.json", {exist:false, scanable:true, scanType:"texture"}],
     ["./game/models/models.json", {exist:false, scanable:true, scanType:"model"}],
     ["./game/sounds/sounds.json", {exist:false, scanable:true, scanType:"sound"}]
   ] ) );
+  const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
 
   useEffect(()=>{
     checkIfKeyFilesExists();
@@ -35,41 +37,47 @@ function KeyFilesControls(){
       setFilesExist(newMap);
     });
   }
+  //*Compara el indice con los archivos reales y abre la vista previa.
+  const startSync = (indexRoute: string, type: AssetIndexType)=>{
+    const dir = indexRoute.slice(0, indexRoute.lastIndexOf("/"));
+    PlanAssetIndexSync(dir, type)
+      .then(report=>setSyncReport(report))
+      .catch(err=>errorDialog("No se pudo sincronizar", err));
+  }
+
+  const onApplied = (report: SyncReport)=>{
+    setSyncReport(null);
+    checkIfKeyFilesExists();
+    const eng: any = props.engine;
+    if(report.typeFile === "model" && eng?.modelManager){
+      //*Re-registra models.json en caliente, como al subir un .glb (FileExplorer).
+      eng.modelManager.prepare(report.indexPath)
+        .catch((err: any)=>errorDialog("Error recargando modelos", err));
+    }
+    toast({
+      tone: "success",
+      title: "Índice actualizado",
+      message: report.typeFile === "model"
+        ? "models.json guardado y recargado."
+        : "Guardado. Los cambios se cargan al reiniciar la escena o el canvas.",
+      timeout: 3500,
+    });
+  }
+
   const existCheckIcons = ()=>{
     return <div className="text-white">
       {Array.from(filesExist).map(([key,value])=>{
         return <div className="flex" key={key}>
            <InputCheck key={key} label={key} checked={value.exist} uncheckedColor="bg-red-700"/>
            {
-            value.scanable && <Button1 
-              text={`Scan ${value.scanType}s`} 
-              action={()=>{
-                const route = key.split("/");
-                const basePath = route.slice(0,route.length -1).join("/");
-                console.log("Scanning files in: ", basePath, " of type: ", value.scanType);
-
-                ScanFiles(basePath, value.scanType).then(e=>{
-                  console.log(e);
-                  Swal.fire({
-                    title: `Scan result for ${value.scanType}s`,
-                    html: `
-                          <textarea spellcheck="false" class="h-96 w-full border rounded-md overflow-y-auto resize-none bg-stone-50">
-                            ${JSON.stringify(e, null, "\t")}
-                          </textarea>
-                          <span class="text-[16px] leading-3 text-gray-800">
-                            You can edit the json result from the textarea above.
-                            Then copy and paste it to the corresponding file in your project to update the engine data.
-                            The keys of the json are the tag or alias of the resources, so you can use them in your scripts to reference the resources.
-                          </span>
-                          `,
-                    width: "800px"
-                  });
-                });
-              }}
+            value.scanable && value.scanType && value.scanType !== "script" && <Button1
+              text={`Sincronizar ${value.scanType}s`}
+              action={()=>startSync(key, value.scanType as AssetIndexType)}
             />
-          }    
+          }
         </div>
       })}
+      {syncReport && <AssetSyncDialog report={syncReport} onClose={()=>setSyncReport(null)} onApplied={onApplied}/>}
     </div>
   }
 
@@ -549,7 +557,7 @@ export default function EngineTools(props:EngineToolsProps){
         />
       </div>
       <div className="flex border-l border-white">
-        {KeyFilesControls()}
+        <KeyFilesControls engine={engine}/>
       </div>
     </div>
   }

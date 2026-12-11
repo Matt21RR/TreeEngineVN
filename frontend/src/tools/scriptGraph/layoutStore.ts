@@ -1,4 +1,4 @@
-import { FileExists, Request, RequestFile } from "../../../wailsjs/go/main/App.js";
+import { FileExists, Request, RequestFile } from "../../backend.ts";
 import { decodeBase64Utf8 } from "../../engine/logic/Misc.ts";
 
 //*Sidecar layout of the node editor: <script>.layout.json next to the script. The script stays canonical.

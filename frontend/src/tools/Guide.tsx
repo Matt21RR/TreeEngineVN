@@ -1,4 +1,4 @@
-import { RequestFile } from '../../wailsjs/go/main/App.js';
+import { RequestFile } from "../backend.ts";
 import MarkdownPreview from '@uiw/react-markdown-preview';
 import React from 'react';
 

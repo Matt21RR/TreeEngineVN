@@ -1,5 +1,30 @@
 # Changelog: Wails 2 → Wails 3 (TreeEngineVN)
 
+> **Estado (2026-11-18): migración aplicada** con `wails/v3 v3.1.0`. Lo que difiere de esta guía:
+>
+> - **Frontend**: no se usan los bindings generados. `frontend/src/backend.ts` llama a Go con
+>   `Call.ByName("main.App.<Metodo>", ...)` de `@wailsio/runtime` (fijado a `3.1.0`, importado de
+>   forma dinámica para que Electron no lo cargue). El nombre es `<PkgPath>.<Tipo>.<Metodo>`, y para
+>   el paquete `main` el `PkgPath` es `main`. Si un método devuelve `error`, la promesa se rechaza
+>   con el mensaje (string), igual que en v2 y en el sidecar. `wails3 dev`/`build` igual generan
+>   `frontend/bindings/` (está en `.gitignore`).
+> - **Configuración**: v3 no usa `wails.json`. Usa `Taskfile.yml` + `build/config.yml` + los Taskfiles
+>   por plataforma en `build/`, generados con `wails3 init` y adaptados. El build de producción sigue
+>   pasando `-tags production` (lo necesita `workdir_production.go`), y la salida va a `bin/`.
+> - **Bindings**: se quitó `generate:bindings` de las dependencias de `build:frontend`
+>   (`build/Taskfile.yml`). No se usan, y además corría `go list` sobre `frontend/node_modules` en
+>   paralelo con `npm ci`, lo que causaba `EBUSY` en Windows. El install del frontend usa `npm ci`.
+> - **Vite**: el Taskfile pasa `--port 9245 --strictPort`, pero hay que fijar `server.host: "127.0.0.1"`.
+>   El proxy de `wails3 dev` conecta por IPv4, y Node 22 en Windows escucha `localhost` solo en `::1`.
+>   `electron/dev.mjs` también usa `127.0.0.1`.
+> - **Depurar WebView2**: v3 borra `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` en un `init()`. Para
+>   abrir DevTools se usa `TREEENGINE_WEBVIEW2_ARGS=--remote-debugging-port=9222` (lo lee `main.go`
+>   y lo pasa a `Windows.AdditionalBrowserArgs`).
+> - **CLI**: `wails3 version` imprime en stderr (`cmd/devsetup` lo tiene en cuenta).
+> - **Fondo de la ventana**: se usa `application.NewRGB(27, 38, 54)` (opaco).
+>
+> Lo que sigue es la guía original, como referencia.
+
 > Documento de referencia para migrar TreeEngineVN de `github.com/wailsapp/wails/v2 v2.11.0`
 > a Wails v3. **No describe cambios ya aplicados**: es la guía de lo que hay que cambiar.
 >
@@ -54,7 +79,7 @@ La columna "Uso en TreeEngineVN" es una sugerencia; nada de esto es obligatorio 
 | **Diálogos** | Mensajes y selección de archivos con builder | `app.Dialog.Info()/Question()/Warning()/Error()/OpenFile()/SaveFile()`; `SetTitle`, `AddFilter`, `CanChooseDirectories`, `PromptForSingleSelection()` | Elegir carpeta de proyecto / importar assets en vez de rutas escritas a mano |
 | **Atajos globales** | Hotkeys del sistema aunque la app no tenga foco | `app.GlobalShortcut.Register("CmdOrCtrl+Shift+G", fn)`, `Unregister`, `UnregisterAll` | Opcional |
 | **Key bindings** | Atajos a nivel de app o ventana | `Options.KeyBindings` / `WebviewWindowOptions.KeyBindings` (`map[string]func(window Window)`) | `F11` → fullscreen sin pasar por el frontend |
-| **Drag & drop de archivos del SO** | Recibir archivos soltados desde el explorador | `WebviewWindowOptions.EnableFileDrop` + elementos `data-file-drop-target` (evento `FilesDropped`) | Importar imágenes, audio y modelos `.glb` arrastrándolos al editor |
+| **Drag & drop de archivos del SO** | Recibir archivos soltados desde el explorador | `WebviewWindowOptions.EnableFileDrop` + elementos `data-file-drop-target` (evento `FilesDropped`) | **En uso** en el File Explorer. Ojo: sin `EnableFileDrop` el runtime de v3 pone `dropEffect='none'` y bloquea también los drops HTML5 de archivos (en v2 funcionaban). Go reenvía las rutas como evento `treeengine:files-dropped` y el frontend llama a `App.CopyFilesTo` (la copia la hace Go, sin base64). En Electron las rutas salen de `webUtils.getPathForFile` (preload) |
 | **Portapapeles** | Leer/escribir texto | `app.Clipboard.SetText(s)`, `app.Clipboard.Text()` | Copiar rutas o fragmentos de script |
 | **Navegador** | Abrir URLs/archivos con la app por defecto | `app.Browser.OpenURL(url)`, `app.Browser.OpenFile(path)` | Abrir documentación |
 | **Entorno** | SO, arquitectura, modo debug, tema oscuro, gestor de archivos | `app.Env.Info()`, `app.Env.IsDarkMode()`, `app.Env.OpenFileManager(path, selectFile)` | **Reemplaza a `OpenFileExplorer`** (hoy implementado a mano con `exec.Command`) |

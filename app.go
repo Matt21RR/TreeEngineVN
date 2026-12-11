@@ -1,21 +1,18 @@
 package main
 
 import (
-	"context"
-
 	"fmt"
-	"os"
-	"os/exec"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-	osRuntime "runtime"
 
-	"TreeEngineVN/backend/ScanFiles" 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"TreeEngineVN/backend/Api"
 	"TreeEngineVN/backend/Request"
+	"TreeEngineVN/backend/ScanFiles"
 )
 
-// App struct
+// App es el servicio que Wails expone al frontend (main.App.<Metodo>).
 type App struct {
-	ctx context.Context
+	window *application.WebviewWindow // ventana principal, la asigna main.go
 }
 
 // NewApp creates a new App application struct
@@ -23,28 +20,18 @@ func NewApp() *App {
 	return &App{}
 }
 
-// startup is called when the app starts. The context is saved
-// so we can call the runtime methods
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
-}
-
 func (a *App) ToggleFullscreen() {
-	if runtime.WindowIsFullscreen(a.ctx) {
-		runtime.WindowUnfullscreen(a.ctx)
-		return
-	}else{
-		runtime.WindowFullscreen(a.ctx)
-		return
+	if a.window != nil {
+		a.window.ToggleFullscreen()
 	}
 }
 
-func (a * App) RequestFile(path string)(string,error){
+func (a *App) RequestFile(path string) (string, error) {
 	fmt.Println("Leyendo: " + path)
 	return Request.RequestFile(path)
 }
 
-func (a * App) RequestFileWithMime(path string)(string,error){
+func (a *App) RequestFileWithMime(path string) (string, error) {
 	fmt.Println("Leyendo: " + path)
 	return Request.RequestFileWithMime(path)
 }
@@ -52,39 +39,43 @@ func (a * App) RequestFileWithMime(path string)(string,error){
 // GetAssetBaseURL devuelve la URL del servidor local de ./game (ver
 // backend/Request/AssetServer.go). El frontend la usa para descargar
 // binarios grandes (modelos .glb) por fetch directo en vez de base64.
-func (a * App) GetAssetBaseURL()(string,error){
+func (a *App) GetAssetBaseURL() (string, error) {
 	return Request.StartGameFileServer()
 }
 
-func (a * App) ScanFiles(rootPath string, typeFile string) (map[string]string, error) {
+func (a *App) ScanFiles(rootPath string, typeFile string) (map[string]string, error) {
 	fmt.Println("Scanning files in:", rootPath, "of type:", typeFile)
 	return ScanFiles.ScanFiles(rootPath, typeFile)
 }
 
-func (a * App) FileExists(path string) bool {
-	_, err := os.Stat(path)
-	result := !os.IsNotExist(err)
-	fmt.Println("Checking existence of:", path, "Exists:", result)
-	return result
+// PlanAssetIndexSync compara textures/sounds/models.json de dir con los
+// archivos reales, sin escribir nada (ver backend/ScanFiles/SyncIndex.go).
+func (a *App) PlanAssetIndexSync(dir string, typeFile string) (ScanFiles.SyncReport, error) {
+	fmt.Println("Planning index sync in:", dir, "of type:", typeFile)
+	return ScanFiles.PlanIndexSync(dir, typeFile)
 }
 
-func (a *App) Request(request map[string]string) (any) {
+// ApplyAssetIndexSync escribe el indice revisado por el usuario.
+func (a *App) ApplyAssetIndexSync(dir string, typeFile string, entries []ScanFiles.IndexEntry) error {
+	fmt.Println("Writing index sync in:", dir, "of type:", typeFile)
+	return ScanFiles.ApplyIndexSync(dir, typeFile, entries)
+}
+
+func (a *App) FileExists(path string) bool {
+	return Api.FileExists(path)
+}
+
+func (a *App) Request(request map[string]string) any {
 	fmt.Println("Action:", request["action"])
 	return Request.Request(request)
 }
 
+// CopyFilesTo copia archivos/carpetas del SO (p. ej. soltados con drag & drop)
+// a dir. Devuelve los nombres copiados.
+func (a *App) CopyFilesTo(paths []string, dir string) ([]string, error) {
+	return Api.CopyFilesTo(paths, dir)
+}
+
 func (a *App) OpenFileExplorer(path string) error {
-		fmt.Println("Opening file explorer at:", path)
-    var cmd *exec.Cmd
-
-    switch osRuntime.GOOS {
-    case "windows":
-        cmd = exec.Command("explorer", path)
-    case "darwin":
-        cmd = exec.Command("open", path)
-    case "linux":
-        cmd = exec.Command("xdg-open", path)
-    }
-
-    return cmd.Start()
+	return Api.OpenFileExplorer(path)
 }

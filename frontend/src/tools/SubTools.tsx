@@ -2,13 +2,40 @@ import React, { useEffect, useReducer, useRef, useState } from 'react';
 
 import GraphObject from "../engine/engineComponents/GraphObject.ts";
 import ModelObject from "../engine/engineComponents/ModelObject.ts";
-import Swal from 'sweetalert2';
+import { confirmDialog, promptDialog, selectDialog, textDialog } from './components/dialogs/dialogs.tsx';
 import { RenderEngine } from '../engine/renderCore/RenderEngine.tsx';
 import InputCheck from './components/inputs/InputCheck.tsx';
 import InputText from './components/inputs/InputText.tsx';
 import { Button1, MenuButton } from './components/Buttons.tsx';
 import { Trigger } from '../engine/engineComponents/Trigger.ts';
 import InputTextArea from './components/inputs/InputTextArea.tsx';
+
+//*Modales compartidos por ObjectEditor y ObjectsE.
+function askCloneId(eng: RenderEngine, sourceId: string){
+  return promptDialog({
+    icon: "⧉",
+    title: `Clonar «${sourceId}»`,
+    label: "Id del clon",
+    defaultValue: sourceId + "_copy",
+    monospace: true,
+    confirmText: "Clonar",
+    validate: v => eng.graphArray.exist(v) ? "Ya existe un objeto con ese id" : null,
+  });
+}
+function cloneObject(eng: RenderEngine, sourceId: string){
+  askCloneId(eng, sourceId).then(cloneId => {
+    if(cloneId) eng.graphArray.push(eng.graphArray.get(sourceId).clone(cloneId));
+  });
+}
+function confirmDeleteObject(id: string){
+  return confirmDialog({
+    title: `¿Borrar «${id}»?`,
+    message: "El objeto se elimina de la escena actual.",
+    tone: "danger",
+    confirmText: "Borrar",
+    focusCancel: true,
+  });
+}
 
 interface PropertyProps {
   object:GraphObject,
@@ -142,30 +169,7 @@ class ObjectEditor  extends React.Component<ObjectEditorProps> {
     return <Button1 
           text="clone"
           action={()=>{
-            Swal.fire({
-              text: "GraphObject id for the clone: ",
-              showDenyButton: false,
-              showConfirmButton: true,
-              confirmButtonColor:"green",
-              showCancelButton: true,
-              confirmButtonText: "Clone",
-              cancelButtonText: "Cancel",
-              input:"text"
-            }).then((cloneId) => {
-              if (cloneId.isConfirmed && cloneId.value != "") {
-                if(eng.graphArray.exist(cloneId.value)){
-                  Swal.fire({
-                    title: 'Error!',
-                    text: 'A GraphObject with that id already exists',
-                    icon: 'error',
-                    confirmButtonText: 'Cool'
-                  })
-                }else{
-                  eng.graphArray.push(eng.graphArray.get(this.props.selectedObject).clone(cloneId.value));
-                }
-              }
-            }
-          );
+            cloneObject(eng, this.props.selectedObject);
         }
       }
     />
@@ -175,16 +179,8 @@ class ObjectEditor  extends React.Component<ObjectEditorProps> {
     return <Button1 
       text="delete"
       action={()=>{
-        Swal.fire({
-          text: "DELETE?: ",
-          showDenyButton: false,
-          showConfirmButton: true,
-          confirmButtonColor:"red",
-          showCancelButton: true,
-          confirmButtonText: "Yes",
-          cancelButtonText: "No"
-        }).then((confir) => {
-          if (confir.isConfirmed) {
+        confirmDeleteObject(this.props.selectedObject).then((ok) => {
+          if (ok) {
             eng.graphArray.remove(this.props.selectedObject);
             this.props.setSelectedObject("");
           }
@@ -250,15 +246,12 @@ class ObjectEditor  extends React.Component<ObjectEditorProps> {
     return <Button1
               text="Generate creation script"
               action={()=>{
-                Swal.fire({
-                  title: `Creation Script for ${this.props.selectedObject}`,
-                  html: `<textarea spellcheck="false" class="h-96 w-full border rounded-md overflow-y-auto resize-none bg-stone-50">${this.generateCreationScriptFromProperties()}</textarea>
-                        <span class="text-[16px] leading-3 text-gray-800">
-                          This is the creation script for the selected GraphObject with its current properties values.
-                          You can copy and paste this script in your project to create the GraphObject with the same properties values as the current one.
-                        </span>
-                        `,
-                  width: "800px"
+                textDialog({
+                  icon: "📜",
+                  title: `Script de creación de «${this.props.selectedObject}»`,
+                  subtitle: "Solo incluye las propiedades que difieren de los valores por defecto.",
+                  text: this.generateCreationScriptFromProperties(),
+                  hint: "Copia y pega este script en tu proyecto para crear el objeto con sus valores actuales.",
                 });
               }}
             />
@@ -440,35 +433,26 @@ class ObjectsE extends React.Component<ObjectsEProps> {
     return <Button1
               text="create"
               action={()=>{
-                Swal.fire({
-                  text: "Object type: ",
-                  showDenyButton: false,
-                  showConfirmButton: true,
-                  confirmButtonColor:"green",
-                  showCancelButton: true,
-                  confirmButtonText: "Next",
-                  cancelButtonText: "Cancel",
-                  input: "select",
-                  inputOptions: {
-                    GraphObject: "GraphObject (2D)",
-                    ModelObject: "ModelObject (3D)"
-                  },
-                  inputValue: "GraphObject"
+                selectDialog({
+                  title: "Crear objeto",
+                  subtitle: "Elige el tipo de objeto",
+                  options: [
+                    { value: "GraphObject", label: "GraphObject", description: "Objeto 2D: imágenes, texto, rectángulos", icon: "▭" },
+                    { value: "ModelObject", label: "ModelObject", description: "Modelo 3D (GLB) del índice de modelos", icon: "🧊" },
+                  ],
                 }).then((typeResult) => {
-                  if (!typeResult.isConfirmed) return;
-                  const className = typeResult.value === "ModelObject" ? "ModelObject" : "GraphObject";
-                  Swal.fire({
-                    text: `${className} id: `,
-                    showDenyButton: false,
-                    showConfirmButton: true,
-                    confirmButtonColor:"green",
-                    showCancelButton: true,
-                    confirmButtonText: "Create",
-                    cancelButtonText: "Cancel",
-                    input:"text"
-                  }).then((result) => {
-                    if (result.isConfirmed && result.value != "") {
-                      const data = {id:result.value, enabled:true};
+                  if (!typeResult) return;
+                  const className = typeResult === "ModelObject" ? "ModelObject" : "GraphObject";
+                  promptDialog({
+                    icon: className === "ModelObject" ? "🧊" : "▭",
+                    title: `Nuevo ${className}`,
+                    label: "Id del objeto",
+                    monospace: true,
+                    confirmText: "Crear",
+                    validate: v => eng.graphArray.exist(v) ? "Ya existe un objeto con ese id" : null,
+                  }).then((id) => {
+                    if (id) {
+                      const data = {id, enabled:true};
                       eng.graphArray.push(className === "ModelObject"
                         ? new ModelObject(data)
                         : new GraphObject(data));
@@ -484,51 +468,15 @@ class ObjectsE extends React.Component<ObjectsEProps> {
     return <Button1 
               text="clone"
               action={()=>{
-                Swal.fire({
-                  text: "GraphObject id to clone: ",
-                  showDenyButton: false,
-                  showConfirmButton: true,
-                  confirmButtonColor:"green",
-                  showCancelButton: true,
-                  confirmButtonText: "Clone",
-                  cancelButtonText: "Cancel",
-                  input:"text"
+                promptDialog({
+                  icon: "⧉",
+                  title: "Clonar objeto",
+                  label: "Id del objeto a clonar",
+                  monospace: true,
+                  confirmText: "Siguiente",
+                  validate: v => eng.graphArray.exist(v) ? null : "No existe un objeto con ese id",
                 }).then((targetId) => {
-                  if (targetId.isConfirmed && targetId.value != "") {
-                    if(!eng.graphArray.exist(targetId.value)){
-                      Swal.fire({
-                        title: 'Error!',
-                        text: 'There is no GraphObject with that id',
-                        icon: 'error',
-                        confirmButtonText: 'Cool'
-                      })
-                    }else{
-                      Swal.fire({
-                        text: "GraphObject id for the clone: ",
-                        showDenyButton: false,
-                        showConfirmButton: true,
-                        confirmButtonColor:"green",
-                        showCancelButton: true,
-                        confirmButtonText: "Clone",
-                        cancelButtonText: "Cancel",
-                        input:"text"
-                      }).then((cloneId) => {
-                        if (cloneId.isConfirmed && cloneId.value != "") {
-                          if(eng.graphArray.exist(cloneId.value)){
-                            Swal.fire({
-                              title: 'Error!',
-                              text: 'A GraphObject with that id already exists',
-                              icon: 'error',
-                              confirmButtonText: 'Cool'
-                            })
-                          }else{
-                            eng.graphArray.push(eng.graphArray.get(targetId.value).clone(cloneId.value));
-                          }
-                        }
-                      });
-                    }
-                    
-                  }
+                  if (targetId) cloneObject(eng, targetId);
                 });
               }}
               />
@@ -538,30 +486,7 @@ class ObjectsE extends React.Component<ObjectsEProps> {
     return <Button1 
           text="clone"
           action={()=>{
-            Swal.fire({
-              text: "GraphObject id for the clone: ",
-              showDenyButton: false,
-              showConfirmButton: true,
-              confirmButtonColor:"green",
-              showCancelButton: true,
-              confirmButtonText: "Clone",
-              cancelButtonText: "Cancel",
-              input:"text"
-            }).then((cloneId) => {
-              if (cloneId.isConfirmed && cloneId.value != "") {
-                if(eng.graphArray.exist(cloneId.value)){
-                  Swal.fire({
-                    title: 'Error!',
-                    text: 'A GraphObject with that id already exists',
-                    icon: 'error',
-                    confirmButtonText: 'Cool'
-                  })
-                }else{
-                  eng.graphArray.push(eng.graphArray.get(this.selectedObject).clone(cloneId.value));
-                }
-              }
-            }
-          );
+            cloneObject(eng, this.selectedObject);
         }
       }
     />
@@ -571,16 +496,8 @@ class ObjectsE extends React.Component<ObjectsEProps> {
     return <Button1 
       text="delete"
       action={()=>{
-        Swal.fire({
-          text: "DELETE?: ",
-          showDenyButton: false,
-          showConfirmButton: true,
-          confirmButtonColor:"red",
-          showCancelButton: true,
-          confirmButtonText: "Yes",
-          cancelButtonText: "No"
-        }).then((confir) => {
-          if (confir.isConfirmed) {
+        confirmDeleteObject(this.selectedObject).then((ok) => {
+          if (ok) {
             eng.graphArray.remove(this.selectedObject);
           }
         });

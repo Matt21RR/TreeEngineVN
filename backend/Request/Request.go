@@ -10,6 +10,8 @@ import (
 	"strings"
 	"errors"
 	"encoding/base64"
+
+	"TreeEngineVN/backend/ScanFiles"
 )
 
 type FileInfo struct {
@@ -88,6 +90,11 @@ func RequestFileWithMime(path string)(string,error){
 
 // getMime detects MIME type of a file
 func getMime(path string) string {
+	//*Imagenes por extension: el sniffer da text/xml para SVG (el <img> no lo
+	//pinta desde el data URL) y no reconoce AVIF.
+	if mimeType := ScanFiles.ImageMimeTypes[strings.ToLower(filepath.Ext(path))]; mimeType != "" {
+		return mimeType
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		fmt.Println("Error opening file for MIME detection:", err, path)
@@ -234,7 +241,7 @@ func Request(request map[string]string) (any) {
 			base64File := request["file"]
 			filename := request["filename"]
 			
-			targetPath := ".\\" + filepath.Join(targetDir, filename)
+			targetPath := filepath.Join(targetDir, filename)
 			
 			return writeBase64(base64File,targetPath)
 

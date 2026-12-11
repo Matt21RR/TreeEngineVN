@@ -46,15 +46,27 @@ func (n noDirFS) Open(name string) (http.File, error) {
 	return f, nil
 }
 
-func assetMiddleware(next http.Handler) http.Handler {
+// CORSMiddleware abre CORS (*) y responde los preflight. Deja pasar GET/HEAD
+// y, si allowPost, tambien POST (RPC del sidecar de Electron).
+func CORSMiddleware(next http.Handler, allowPost bool) http.Handler {
+	methods := "GET, HEAD, OPTIONS"
+	if allowPost {
+		methods = "GET, HEAD, POST, OPTIONS"
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", methods)
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 		switch r.Method {
 		case http.MethodOptions:
 			w.WriteHeader(http.StatusNoContent)
-			return
 		case http.MethodGet, http.MethodHead:
+			next.ServeHTTP(w, r)
+		case http.MethodPost:
+			if !allowPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
 			next.ServeHTTP(w, r)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -62,7 +74,14 @@ func assetMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func randomToken() (string, error) {
+// GameFilesHandler sirve ./game de solo lectura (sin listar directorios).
+// Montar con http.StripPrefix para que la ruta quede relativa a ./game.
+func GameFilesHandler() http.Handler {
+	return http.FileServer(noDirFS{http.Dir("./game")})
+}
+
+// RandomToken genera un token hexadecimal aleatorio (prefijo de URL por sesion).
+func RandomToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -76,7 +95,7 @@ func randomToken() (string, error) {
 // y el frontend usa la via lenta (base64 por binding).
 func StartGameFileServer() (string, error) {
 	assetServerOnce.Do(func() {
-		token, err := randomToken()
+		token, err := RandomToken()
 		if err != nil {
 			assetServerErr = err
 			return
@@ -88,9 +107,9 @@ func StartGameFileServer() (string, error) {
 		}
 		prefix := "/" + token
 		mux := http.NewServeMux()
-		mux.Handle(prefix+"/", http.StripPrefix(prefix, http.FileServer(noDirFS{http.Dir("./game")})))
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, GameFilesHandler()))
 		go func() {
-			serveErr := http.Serve(ln, assetMiddleware(mux))
+			serveErr := http.Serve(ln, CORSMiddleware(mux, false))
 			fmt.Fprintln(os.Stderr, "Asset server terminado:", serveErr)
 		}()
 		assetServerURL = fmt.Sprintf("http://%s%s", ln.Addr().String(), prefix)

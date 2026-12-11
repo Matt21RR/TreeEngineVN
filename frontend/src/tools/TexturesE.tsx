@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 
 
 import { Dictionary } from '../global.ts';
-import { RequestFile } from '../../wailsjs/go/main/App.js';
+import { RequestFile } from "../backend.ts";
 import { Button1, MenuButton } from './components/Buttons.tsx';
 
 export default function TexturesE (){

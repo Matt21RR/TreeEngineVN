@@ -563,7 +563,12 @@ export default function InputScript(props: InputScriptProps) {
 
   const textWidth = viewMode == "text" ? "w-1/2" : viewMode == "split" ? "w-1/3" : "hidden";
 
-  return <div className="flex flex-row w-full relative">
+  return <div
+    className="flex flex-row w-full relative"
+    onKeyDown={e => {
+      //*Esc closes the palette first (the file viewer sees defaultPrevented and stays open)
+      if (e.key == "Escape" && paletteVisible && !e.defaultPrevented) { e.preventDefault(); setPaletteVisible(false); }
+    }}>
     <div className={textWidth + " h-full relative"}>
       <InstructionPalette
         visible={paletteVisible}

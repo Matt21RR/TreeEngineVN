@@ -4,7 +4,7 @@ import Instruction from "./Instruction.ts";
 import AgrupableInstructionInterface from "./AgrupableInstructionInterface.ts";
 import { Dictionary } from "../../global.ts";
 import sequencedPromise from "./new.ts";
-import { RequestFile, ScanFiles } from "../../../wailsjs/go/main/App.js";
+import { RequestFile, ScanFiles } from "../../backend.ts";
 import supportedInstructions from "./SupportedInstructions.ts";
 import { buildScriptDocument, elementSpan } from "./StructureParser.ts";
 import type { ScriptDocument } from "./ScriptDocument.ts";
