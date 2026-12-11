@@ -22,13 +22,7 @@ class SetSpeakerInstruction extends InstructionInterface{
       );
     }
     res.push(
-     `
-      if(engine.dialogManager.actualSpeaker){
-        engine.dialogManager.actualSpeaker.getActiveMask().grayscale = 0.3;
-      }
-      engine.dialogManager.actualSpeaker = engine.actors.get('${actor}');
-      engine.dialogManager.actualSpeaker.getActiveMask().grayscale = 0;
-     `
+      `engine.dialogManager.setSpeaker(engine, ${JSON.stringify(actor)});`
     );
     if(isInRoutineMode){
       res.push(

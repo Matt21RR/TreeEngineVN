@@ -301,6 +301,31 @@ export function colorToRGBA(colorCode: string) : [number, number, number, number
   }
 }
 
+//*Typewriter reveal over an already wrapped text: keeps the first `visibleChars` chars of
+//`fullText` (code points) and drops the rest, without re-wrapping, so the words never jump
+//of line while they are being revealed. wrapText only collapses/breaks on whitespace, so
+//the lines are matched against the text by its non-whitespace chars.
+export function clipTextLines(lines: Array<TextLine>, fullText: string, visibleChars: number | null): Array<TextLine> {
+  if(visibleChars == null) return lines;
+  const isSpace = (ch: string) => /\s/.test(ch);
+  let budget = 0;
+  const shownChars = Array.from(fullText).slice(0, Math.max(0, visibleChars));
+  for (const ch of shownChars) if(!isSpace(ch)) budget++;
+  const out: Array<TextLine> = [];
+  for (const line of lines) {
+    if(budget <= 0) break;
+    let shown = "";
+    for (const ch of Array.from(line.value)) {
+      if(isSpace(ch)){ shown += ch; continue; }
+      if(budget <= 0) break;
+      shown += ch;
+      budget--;
+    }
+    out.push({ ...line, value: shown.trimEnd() });
+  }
+  return out;
+}
+
 export function getClassAttribs<T>(classInstance:T, propertyNames: Array<string>){
   //Recorre la cadena de prototipos para no perder getters heredados
   //(necesario para subclases como ModelObject: solo el prototipo propio

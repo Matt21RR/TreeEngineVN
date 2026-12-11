@@ -117,8 +117,7 @@ class Canvas extends React.Component<CanvasProps>{
 
   
   componentDidUpdate(){
-    const resH = Math.floor(this.props.displayResolution.height * this.scale * window.devicePixelRatio);
-    const resW = Math.floor(this.props.displayResolution.width * this.scale * window.devicePixelRatio);
+    const { width: resW, height: resH } = this.targetResolution();
 
     if(!this.engineKilled){
       const canvas = this.element.current;
@@ -128,6 +127,7 @@ class Canvas extends React.Component<CanvasProps>{
         //set dimensions
         canvas.width = this.resolutionWidth;
         canvas.height = this.resolutionHeight;
+        this.fitToDevicePixels(canvas);
         //set the reset function
         this.onResize({
           object:this,
@@ -143,12 +143,14 @@ class Canvas extends React.Component<CanvasProps>{
       this.mounted = true;
       const canvas = this.element.current;
       //set resolution
-      this.resolutionHeight = Math.floor(this.props.displayResolution.height * this.scale *window.devicePixelRatio);
-      this.resolutionWidth = Math.floor(this.props.displayResolution.width * this.scale *window.devicePixelRatio);
+      const { width: resW, height: resH } = this.targetResolution();
+      this.resolutionHeight = resH;
+      this.resolutionWidth = resW;
       //set dimensions
       if(canvas){
         canvas.width = this.resolutionWidth;
         canvas.height = this.resolutionHeight;
+        this.fitToDevicePixels(canvas);
       }
 
       let self = this;
@@ -186,12 +188,69 @@ class Canvas extends React.Component<CanvasProps>{
       }
     }
   }
+  //*1 pixel of the buffer = 1 physical pixel. With a fractional devicePixelRatio (Windows
+  //125%/150%) the old buffer, floor(css*dpr), was stretched over a box that measured a fraction
+  //more and often started at a fractional physical position (16:9 display centered in the
+  //window): the browser resampled the whole frame and the text looked blurry.
+  //Buffer size: largest <= the physical size whose css size (size/dpr) the layout stores exactly
+  //(it works in 1/64 px units): 1786 px at dpr 1.5 is 1190.666 css, stored as 1190.656 ->
+  //1785.98 px on screen (filtered again); 1785 -> 1190 css exactly. Loses at most a few edge px.
+  static exactCssSize(physical: number, dpr: number): number {
+    for (let size = physical; size > physical - 64 && size > 0; size--) {
+      const units = size * 64 / dpr;
+      if (Math.abs(units - Math.round(units)) < 1e-6) return size;
+    }
+    return physical;
+  }
+  private targetResolution(): { width: number, height: number } {
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.floor(this.props.displayResolution.width * this.scale * dpr);
+    const height = Math.floor(this.props.displayResolution.height * this.scale * dpr);
+    if (this.scale !== 1) return { width, height };
+    return { width: Canvas.exactCssSize(width, dpr), height: Canvas.exactCssSize(height, dpr) };
+  }
+  //*Offset (css px, multiple of 1/64 so the layout keeps it exact) that moves an edge at physical
+  //coordinate `physical` onto a whole physical pixel. A transform is not used: Chrome filters
+  //transformed canvases even when they land on whole pixels.
+  static pixelGridOffset(physical: number, dpr: number): number {
+    let best = 0, bestError = Math.abs(physical - Math.round(physical));
+    if (bestError < 1e-3) return 0;
+    for (let target = Math.floor(physical) - 2; target <= Math.ceil(physical) + 2; target++) {
+      const css = Math.round(((target - physical) / dpr) * 64) / 64;
+      const landing = physical + css * dpr;
+      const error = Math.abs(landing - Math.round(landing));
+      if (error < bestError - 1e-6 || (Math.abs(error - bestError) <= 1e-6 && Math.abs(css) < Math.abs(best))) {
+        best = css;
+        bestError = error;
+      }
+    }
+    return best;
+  }
+  //The element measures exactly buffer/dpr css px and starts on a whole physical pixel,
+  //so the browser presents the buffer 1:1.
+  private fitToDevicePixels(canvas: HTMLCanvasElement){
+    if (this.scale !== 1) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.width = (canvas.width / dpr) + "px";
+    canvas.style.height = (canvas.height / dpr) + "px";
+    const snap = () => {
+      canvas.style.left = "0px";
+      canvas.style.top = "0px";
+      const rect = canvas.getBoundingClientRect();
+      canvas.style.left = Canvas.pixelGridOffset(rect.left * dpr, dpr) + "px";
+      canvas.style.top = Canvas.pixelGridOffset(rect.top * dpr, dpr) + "px";
+    };
+    snap();
+    //The parent may still be getting its final size/position this frame (gsap, flex centering)
+    requestAnimationFrame(snap);
+  }
   resetEngine(){
     this.stopEngine = false;
     this.engineKilled = false;
     this.engineThreads = 0;
-    this.resolutionHeight = Math.floor(this.props.displayResolution.height * this.scale *window.devicePixelRatio);
-    this.resolutionWidth = Math.floor(this.props.displayResolution.width * this.scale *window.devicePixelRatio);
+    const { width: resW, height: resH } = this.targetResolution();
+    this.resolutionHeight = resH;
+    this.resolutionWidth = resW;
     this.engine(this.loopId);
   }
   private pushEngineError(processName:string,error: Error){
@@ -426,7 +485,7 @@ class Canvas extends React.Component<CanvasProps>{
         ref={this.element}
         width={this.resolutionWidth}
         height={this.resolutionHeight}
-        className="h-full w-full pointer-events-none absolute">
+        className="pointer-events-none absolute top-0 left-0">
       </canvas>
     );
   }

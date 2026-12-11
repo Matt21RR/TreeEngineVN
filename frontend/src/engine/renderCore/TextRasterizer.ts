@@ -17,6 +17,8 @@ export type TextQuad = { id: string; x: number; y: number; width: number; height
 type Slot = {
   contentKey: string;
   rasterFontSize: number;
+  /** fontSize pedido en el frame anterior: igual al actual = el zoom termino */
+  lastFontSize: number;
   lastUsedFrame: number;
 };
 
@@ -79,9 +81,15 @@ export default class TextRasterizer {
     }
     const padY = Math.max(-top, bottom - boxHeight, 0);
     const padX = fontSize * 0.15;
-    const quadW = boxWidth + padX * 2;
-    const quadH = boxHeight + padY * 2;
-    if (quadH <= 0) return null;
+    if (boxHeight + padY * 2 <= 0) return null;
+
+    //*Quad alineado a la rejilla de pixeles y del mismo tamano que su textura: con una esquina
+    //o un tamano fraccionario cada pixel caia entre dos texeles y el filtrado lineal los
+    //mezclaba (texto borroso). Los glifos se rasterizan en su posicion subpixel exacta.
+    const qx = Math.floor(corner.x - padX);
+    const qy = Math.floor(corner.y - padY);
+    const quadW = Math.ceil(corner.x + boxWidth + padX) - qx;
+    const quadH = Math.ceil(corner.y + boxHeight + padY) - qy;
 
     const id = "txt:" + objectId;
     const q = (n: number) => Math.round((n / fontSize) * 100) / 100;
@@ -91,26 +99,29 @@ export default class TextRasterizer {
 
     const slot = this.slots.get(id);
     const ratio = slot ? fontSize / slot.rasterFontSize : 0;
-    if (!slot || slot.contentKey !== contentKey || ratio > MAX_UPSCALE || ratio < MIN_DOWNSCALE) {
-      if (!this.raster(id, corner, lines, fontSize, fontFamily, color, filter, padX, padY, quadW, quadH)) return null;
-      this.slots.set(id, { contentKey, rasterFontSize: fontSize, lastUsedFrame: this.frame });
+    //Zoom terminado (mismo fontSize que el frame anterior) pero dibujando un raster de otro
+    //tamano: se veria escalado (borroso) para siempre. Re-rasterizar al tamano real.
+    const settledOffSize = !!slot && fontSize === slot.lastFontSize && Math.abs(ratio - 1) > 0.001;
+    if (!slot || slot.contentKey !== contentKey || ratio > MAX_UPSCALE || ratio < MIN_DOWNSCALE || settledOffSize) {
+      if (!this.raster(id, lines, fontSize, fontFamily, color, filter, qx, qy, quadW, quadH)) return null;
+      this.slots.set(id, { contentKey, rasterFontSize: fontSize, lastFontSize: fontSize, lastUsedFrame: this.frame });
     } else {
       slot.lastUsedFrame = this.frame;
+      slot.lastFontSize = fontSize;
     }
 
-    return { id, x: corner.x - padX, y: corner.y - padY, width: quadW, height: quadH };
+    return { id, x: qx, y: qy, width: quadW, height: quadH };
   }
 
   private raster(
     id: string,
-    corner: { x: number; y: number },
     lines: Array<TextLine>,
     fontSize: number,
     fontFamily: string,
     color: string,
     filter: string,
-    padX: number,
-    padY: number,
+    ox: number,
+    oy: number,
     quadW: number,
     quadH: number
   ): boolean {
@@ -136,8 +147,7 @@ export default class TextRasterizer {
     ctx.textBaseline = "middle";
     ctx.fillStyle = color;
     ctx.filter = filter && filter !== "none" ? filter : "none";
-    const ox = corner.x - padX;
-    const oy = corner.y - padY;
+    //Origen = esquina entera del quad: cada glifo queda en su posicion subpixel de pantalla
     for (const l of lines) {
       if (l.value.length > 0) ctx.fillText(l.value, l.x - ox, l.y - oy);
     }

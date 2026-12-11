@@ -1,7 +1,6 @@
 import { Dictionary } from "../../../global.ts";
 import { isTemplateLiteral, templateLiteralSplitter } from "../../logic/Misc.ts";
 import AgrupableInstructionInterface from "../AgrupableInstructionInterface.ts";
-import { Interpretation } from "../ChaosInterpreter.ts";
 import Token, { TokenType } from "../Token.ts";
 
 class DialogInstruction extends AgrupableInstructionInterface{
@@ -15,20 +14,22 @@ class DialogInstruction extends AgrupableInstructionInterface{
         continue;
       }
       else if((token as Token).type == TokenType.text){ //is token and must to be an text token
-        //JSON.stringify escapes \ " and control chars, so any character yields a valid JS string literal
-        const textChars = (text:string) => Array.from(text).map(e=>`{type:"text",value:${JSON.stringify(e)}}`);
+        //One segment per text chunk (the DialogManager splits it in chars when the line starts).
+        //JSON.stringify escapes \ " and control chars, so any text yields a valid JS string literal
+        const textSegment = (text:string) => text == "" ? [] : [`{type:"text",value:${JSON.stringify(text)}}`];
         if(isTemplateLiteral(token.value)){
           const templateLit = templateLiteralSplitter(token.value);
           for (const element of templateLit) {
             if(element.indexOf("${") == 0){
-              dec.push(`{type:"expresion",value:${JSON.stringify(element)}}`);
+              //Compiled to a function: evaluated (with the engine) when its line starts
+              dec.push(`{type:"expression",value:${JSON.stringify(element)},fn:(engine)=>\`${element}\`}`);
             }else{
-              dec = dec.concat(textChars(element));
+              dec = dec.concat(textSegment(element));
             }
           }
         }else{
           //Remove only the delimiters ("…" or '…'), keeping any quote that is part of the text
-          dec = dec.concat(textChars((token.value as string).slice(1, -1)));
+          dec = dec.concat(textSegment((token.value as string).slice(1, -1)));
         }
         continue;
       }
@@ -47,47 +48,14 @@ class DialogInstruction extends AgrupableInstructionInterface{
     });
   }
   interpretate(isInRoutineMode: boolean, extractedData:Dictionary) {
-    const dialog:string = "["+extractedData.dialog+"]";
-    const dynaVarName = "ref"+(performance.now()*Math.random()).toFixed(8).replaceAll(".","");
-    const res =
-    `engine.routines.push((engine)=>{
-      engine.resume = false;
-      engine.graphArray.get('dialogbox').text = '';
-      engine.dialogManager.dialogNumber = 0;
-      engine.dialogManager.charNumber = 0;
-
-      const ${dynaVarName} = ${dialog};
-      engine.dialogManager.dialogs.push(${dynaVarName}); //TODO: Map the dictionary to know the config values to backup
-
-      engine.graphArray.get('dialogbox').enabled = true;
-      engine.graphArray.get('voiceByName').enabled = true;
-    });`;
-
-    return res;
+    //One item per line: the array of its text/config/expresion segments
+    //TODO: Map the dictionary to know the config values to backup
+    return this.wrapGroup(["["+extractedData.dialog+"]"]);
   }
-  agrupator(interpretedInstructions: Array<Interpretation>): Interpretation {
-    let newResult = interpretedInstructions
-      .map(e=> (e.result as string)
-        .split("\n")
-        .slice(5,-3)
-        .join("\n"))
-      .join("\n")
-
-    newResult = `engine.routines.push((engine)=>{
-      engine.resume = false;
-      engine.graphArray.get('dialogbox').text = '';
-      engine.dialogManager.dialogNumber = 0;
-      engine.dialogManager.charNumber = 0;
-
-      ${newResult}
-
-      engine.graphArray.get('dialogbox').enabled = true;
-      engine.graphArray.get('voiceByName').enabled = true;
+  protected wrapItems(items: string): string {
+    return `engine.routines.push((engine)=>{
+      engine.dialogManager.startDialog(engine, [${items}]);
     });`;
-
-    let res = structuredClone(interpretedInstructions[0]);
-    res.result = newResult;
-    return res
   }
 }
 

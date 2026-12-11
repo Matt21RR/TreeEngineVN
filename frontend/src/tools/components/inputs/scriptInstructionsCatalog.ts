@@ -271,12 +271,12 @@ export const scriptInstructionsCatalog: Array<ScriptInstructionEntry> = [
       {
         subtitle: "With configuration",
         syntax: "- \"text\" {config}",
-        description: "config inside the text: e.g. {speed:0.4} changes the typing speed"
+        description: "config inside the text: {emotion:\"happy\"} changes the speaker emotion; with the engine driver also {speed:0.4} (typing speed multiplier for the rest of the line) and {pause:500} (ms)"
       },
       {
         subtitle: "Template literal",
-        syntax: "- \"text ${expression}\"",
-        description: "interpolates JavaScript expressions into the text"
+        syntax: "- `text ${expression}`",
+        description: "between backticks: interpolates JavaScript expressions into the text"
       }
     ],
     example: "-\"In the end \" {speed:0.4} \"there's nothing even matter.\""
@@ -291,6 +291,33 @@ export const scriptInstructionsCatalog: Array<ScriptInstructionEntry> = [
     example: "\"And so begins the story.\""
   },
   {
+    name: "dialog driver",
+    category: "Dialog",
+    description: "Who presents dialogs and narration. \"script\" (default): the project types the text and advances with its own CodedRoutine/Trigger (engine.dialogManager helpers). \"engine\": the engine types the text (laid out complete, so words never jump of line), a click or Space/Enter completes the line or advances, holding Ctrl skips, autoAdvance moves on by itself and H opens the history (backlog). In both, the boxes are the objects dialogbox, voiceByName and narrationBox (configurable), and engine.dialogManager.history keeps what was shown; serialize()/restore(engine, state) save and load it.",
+    syntaxes: [],
+    variants: [
+      {
+        subtitle: "Let the engine drive",
+        syntax: "set Engine dialogManager {config:{driver:\"engine\"}}"
+      },
+      {
+        subtitle: "Settings",
+        syntax: "set Engine dialogManager {config:{charsPerSecond:45, autoAdvance:true, autoAdvanceDelay:1000}}",
+        description: "also advanceKeys, skipKeys, skipDelay, advanceOnClick, autoAdvancePerChar, backlogKey, historyLimit, inactiveSpeakerGrayscale"
+      },
+      {
+        subtitle: "Voices (blips while typing)",
+        syntax: "set Engine dialogManager {config:{voices:{john:\"blipLow\"}, narrationVoice:\"blip\", voiceEvery:3}}",
+        description: "sound ids loaded in sounds.json, by actor id"
+      },
+      {
+        subtitle: "Other box ids",
+        syntax: "set Engine dialogManager {config:{dialogBoxId:\"myBox\", speakerNameId:\"myName\", narrationBoxId:\"myNarration\"}}"
+      }
+    ],
+    example: "set Engine dialogManager {config:{driver:\"engine\", charsPerSecond:60}}"
+  },
+  {
     name: "says",
     category: "Dialog",
     description: "Marks the actor as the active speaker: the following dialog lines are spoken in their name. Fades out the previous speaker.",
@@ -302,7 +329,7 @@ export const scriptInstructionsCatalog: Array<ScriptInstructionEntry> = [
   {
     name: "ask",
     category: "Dialog",
-    description: "Question with selectable options in the UI. Each option goes on a new line inside the braces, starting with *. Options can combine a condition and a target node.",
+    description: "Question with selectable options in the UI. Each option goes on a new line inside the braces, starting with *. Options can combine a condition and a target node. Choose with click, arrows + Enter or 1-9; the choice is saved in engine.gameVars.lastChoice ({question, label, index}).",
     syntaxes: [],
     variants: [
       {

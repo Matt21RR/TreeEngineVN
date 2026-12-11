@@ -1,6 +1,5 @@
 import { Dictionary } from "../../../global.ts";
 import AgrupableInstructionInterface from "../AgrupableInstructionInterface.ts";
-import { Interpretation } from "../ChaosInterpreter.ts";
 import { TokenType } from "../Token.ts";
 
 class NarrationInstruction extends AgrupableInstructionInterface{
@@ -15,41 +14,13 @@ class NarrationInstruction extends AgrupableInstructionInterface{
     });
   }
   interpretate(isInRoutineMode: boolean, extractedData:Dictionary) {
-    const narration:string = extractedData.narration;
-    const res =
-    `engine.routines.push((engine)=>{
-      engine.resume = false;
-
-      engine.dialogManager.narration.push(${narration});
-
-      engine.dialogManager.paragraph += engine.getStr(engine.lambdaConverter(engine.dialogManager.narration[0]));
-      engine.graphArray.get('narrationBox').enabled = true;
-    });`;
-
-    return res;
+    //The text literal itself (string or template) is the item, evaluated when the routine runs
+    return this.wrapGroup([extractedData.narration]);
   }
-  agrupator(interpretedInstructions: Array<Interpretation>): Interpretation {
-    let newResult = interpretedInstructions
-      .map(e=> (e.result as string)
-        .split("\n")
-        .slice(2,-3)
-        .join("\n"))
-      .join("\n")
-
-    newResult = `engine.routines.push((engine)=>{
-      engine.resume = false;
-
-      ${newResult}
-
-      //This is a dirty fix
-      //a definitive solution could be register the triggers, graphObjects and codedRoutines into the DialogManager of the engine
-      engine.dialogManager.paragraph += engine.getStr(engine.lambdaConverter(engine.dialogManager.narration[0]));
-      engine.graphArray.get('narrationBox').enabled = true;
+  protected wrapItems(items: string): string {
+    return `engine.routines.push((engine)=>{
+      engine.dialogManager.startNarration(engine, [${items}]);
     });`;
-
-    let res = structuredClone(interpretedInstructions[0]);
-    res.result = newResult;
-    return res
   }
 }
 

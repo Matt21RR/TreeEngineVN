@@ -120,7 +120,7 @@ class RenderMiscForDebug extends RenderMiscForDebugInterface<CanvasRenderingCont
   canvasWriter(text:Array<string>, origin:{x:number,y:number}, lineHeight:number, ctx:CanvasRenderingContext2D){
     // ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);//cleanning window
 
-    ctx.font = "12px Consolas";
+    ctx.font = "12px Consolas, monospace";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "orange";
     ctx.filter = 'none';

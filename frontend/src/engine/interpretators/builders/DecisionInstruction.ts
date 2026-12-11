@@ -3,6 +3,13 @@ import { arrayChuncker, arrayFlatter } from "../../logic/Misc.ts";
 import InstructionInterface from "../InstructionInterface.ts";
 import { TokenType } from "../Token.ts";
 
+//*`if { expr }` of an option: an expression is returned (`{ x > 1 }`); a body that already has
+//its own return (`{ const a = 1; return a > 0 }`) is kept as is
+const conditionFunction = (code: string): string => {
+  const body = code.trim().replace(/;+\s*$/, "");
+  return /\breturn\b/.test(body) ? `(engine)=>{${body}}` : `(engine)=>{ return (${body}); }`;
+};
+
 class OptionInstruction extends InstructionInterface{
   isOfThisType(instruction){
     /**
@@ -35,7 +42,7 @@ class OptionInstruction extends InstructionInterface{
                   let tokArray = tokens[3] as unknown as Array<any>;
                   tokArray.shift();
                   tokArray.pop();
-                  firstExpresion = `(engine)=>{${arrayFlatter(tokArray).map(e=>e.value).join("")} }`;
+                  firstExpresion = conditionFunction(arrayFlatter(tokArray).map(e=>e.value).join(""));
                 }
                 return {[firstElement]: firstExpresion, label: tokens[1].value};
               }}
@@ -52,7 +59,7 @@ class OptionInstruction extends InstructionInterface{
                   let tokArray = tokens[3] as unknown as Array<any>;
                   tokArray.shift();
                   tokArray.pop();
-                  firstExpresion = `(engine)=>{${arrayFlatter(tokArray).map(e=>e.value).join("")} }`;
+                  firstExpresion = conditionFunction(arrayFlatter(tokArray).map(e=>e.value).join(""));
                 }
                 
                 if(secondElement == "nextNode"){
@@ -61,7 +68,7 @@ class OptionInstruction extends InstructionInterface{
                   let tokArray = tokens[5] as unknown as Array<any>;
                   tokArray.shift();
                   tokArray.pop();
-                  secondExpresion = `(engine)=>{${arrayFlatter(tokArray).map(e=>e.value).join("")} }`;
+                  secondExpresion = conditionFunction(arrayFlatter(tokArray).map(e=>e.value).join(""));
                 }
 
                 return {[firstElement]: firstExpresion, [secondElement]: secondExpresion, label: tokens[1].value};
@@ -94,8 +101,7 @@ export default class DecisionInstruction extends InstructionInterface{
         let tokArray = tokens[2] as unknown as Array<any>;
         tokArray.shift();
         tokArray.pop();
-        // debugger;
-        return {tokArray: tokArray};
+        return {question: tokens[1].value, tokArray: tokArray};
       }}
     });
   }
@@ -111,10 +117,12 @@ export default class DecisionInstruction extends InstructionInterface{
         return optionInstruction.interpretate(isInRoutineMode, optionData);
       })
       .join(",");
+    //The question is a text literal (string or template), evaluated when the routine runs
+    const question = extractedData.question ?? '""';
     const res =
     `engine.routines.push((engine)=>{
       const optionsData = [${options}];
-      engine.uiInstance.loadDecisions(optionsData);
+      engine.uiInstance.loadDecisions(optionsData, ${question});
     });`;
     return res;
   }

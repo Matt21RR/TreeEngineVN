@@ -16,7 +16,7 @@ import GraphObject from "../engineComponents/GraphObject.ts";
 import RenList from "../engineComponents/RenList.ts";
 import { KeyboardTrigger, Trigger } from "../engineComponents/Trigger.ts";
 
-import { decodeBase64Utf8, getStr, lambdaConverter, TextLine } from "../logic/Misc.ts";
+import { clipTextLines, decodeBase64Utf8, getStr, lambdaConverter, TextLine } from "../logic/Misc.ts";
 import EngTexture from "./EngTexture.ts";
 import { TextureAnim } from "../engineComponents/TextureAnim.ts";
 import { CodedRoutine } from "../engineComponents/CodedRoutine.ts";
@@ -41,6 +41,13 @@ import { toast } from "../../tools/components/dialogs/dialogs.tsx";
 import { Dictionary } from "../../global.ts";
 import { RequestFile } from "../../backend.ts";
 import StageMark from "../engineComponents/StageMark.ts";
+import DialogManager from "../logic/DialogManager.ts";
+
+//Keys typed into an input/textarea (editor panels) must not drive the game
+function isTypingTarget(target: EventTarget | null): boolean {
+  if(!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName == "INPUT" || target.tagName == "TEXTAREA" || target.tagName == "SELECT";
+}
 
 interface RenderEngineProps {
   aspectRatio?: string;
@@ -354,6 +361,10 @@ Revisa la consola.`, timeout: 4000 });
     this.anims = new RenList();
     this.triggers = new RenList();
     this.stageMarks = new RenList();
+    //Actors point to GraphObjects of graphArray (body/emotions): they belong to the scene too.
+    //Kept across scenes, an actor re-created with the same id was refused and the old one
+    //animated objects that no longer exist (engine killed on "arrives").
+    this.actors = new RenList();
 
     this.collisionLayer = new CollisionLayer();
 
@@ -516,6 +527,8 @@ Revisa la consola.`, timeout: 4000 });
               if(gObject._opacity != 1)
                 RenderMisc.setOpacity(canvas.context, gObject._opacity);
               let texts: Array<TextLine> = [];
+              //Whether the object has text at all, even if none of it is revealed yet (box stays visible)
+              let hasText = false;
               if(renderingData.text.value || strRef){
                 const fontSize = renderingData.text.fontSize;
                 //Layout is measured on the 2D context; the active renderer draws it
@@ -531,6 +544,11 @@ Revisa la consola.`, timeout: 4000 });
                     gObject._center,
                     gObject._verticalCenter,
                     window.debugContext);
+                }
+                hasText = texts.length > 0;
+                //Typewriter: the layout is the complete text, only the revealed chars are drawn
+                if(gObject._visibleChars != null && texts.length > 0){
+                  texts = clipTextLines(texts, strRef ?? getStr(gObject._text), gObject._visibleChars);
                 }
               }
 
@@ -558,7 +576,7 @@ Revisa la consola.`, timeout: 4000 });
                 }
               }
 
-              if(renderingData.text.value || texts.length > 0){
+              if(renderingData.text.value || hasText){
                 if(gObject._boxColor != "transparent")
                   RenderMisc.drawRectangle(renderingData, gObject._boxColor, canvas.context);
                 //Queued right after its box: same depth and draw order, opacity/filter
@@ -643,7 +661,9 @@ Revisa la consola.`, timeout: 4000 });
           if(anim.relatedTo != null){
             anim.updateState(this.engineTime,this);
           }
-        }  
+        }
+        //Before the routines: an advance that closes the box resumes the script this same frame
+        this.dialogManager.update(this, fps.delta);
         if(this.resume){
           if((this.routineNumber+1)<this.routines.length){
             this.routineNumber++;
@@ -949,6 +969,7 @@ export class InputManager{
     const engine = RenderEngine.getInstance();
     if(this.pressedKeys.indexOf(keyCode) == -1){
       this.pressedKeys.push(keyCode);
+      this.dialogAdvanceByKey(engine, e);
       const mix = this.pressedKeys.join(" ");
       if(this.keyboardTriggers.exist(mix)){
         // @ts-ignore
@@ -967,7 +988,9 @@ export class InputManager{
     const keyCode = e.code;
     const engine = RenderEngine.getInstance();
     const mix = this.pressedKeys.join(" ");
-    this.pressedKeys.splice(this.pressedKeys.indexOf(keyCode),1);
+    //indexOf == -1 (key pressed before the focus came) must not remove the last pressed key
+    const pressedIndex = this.pressedKeys.indexOf(keyCode);
+    if(pressedIndex != -1) this.pressedKeys.splice(pressedIndex,1);
     if(this.keyboardTriggers.exist(mix)){
       // @ts-ignore
       this.keyboardTriggers.get(mix).check(engine,"onRelease");
@@ -992,6 +1015,29 @@ export class InputManager{
 
   onMouseup(e: MouseEvent){
     if(e.button === 1) this.resetMouseState();
+    if(e.button === 0) this.dialogAdvanceByClick(e);
+  }
+
+  //*Advance of the dialogs/narration when the DialogManager drives them (config.driver "engine")
+  private dialogAdvanceByKey(engine: RenderEngine, e: KeyboardEvent){
+    const dialogManager = engine?.dialogManager;
+    if(!dialogManager?.usesEngineDriver || !dialogManager.isActive) return;
+    if(this.mouseState.middleButton || isTypingTarget(e.target)) return;
+    if(engine.uiInstance?.isBlockingInput()) return;
+    if(!dialogManager.config.advanceKeys.includes(e.code)) return;
+    e.preventDefault();
+    dialogManager.advance(engine);
+  }
+
+  private dialogAdvanceByClick(e: MouseEvent){
+    const engine = RenderEngine.getInstance();
+    const dialogManager = engine?.dialogManager;
+    if(!dialogManager?.usesEngineDriver || !dialogManager.isActive || !dialogManager.config.advanceOnClick) return;
+    if(engine.uiInstance?.isBlockingInput()) return;
+    //Only clicks on the game display (not on the editor panels around it)
+    const display = document.getElementById("engineDisplay" + engine.id);
+    if(!display || !(e.target instanceof Node) || !display.contains(e.target)) return;
+    dialogManager.advance(engine);
   }
 
   onAuxclick(e: MouseEvent){
@@ -1120,65 +1166,5 @@ export class InputManager{
     pos.x += dx * step;
     pos.y += dy * step;
     pos.z += dz * step;
-  }
-}
-
-class DialogManager {
-  actualSpeaker: Actor | null = null;
-  //NarrationText
-  narration: any[] = [];
-  paragraphNumber = 0;
-  paragraph = "";
-  //ActorText
-  dialogs: any[] = [];
-  dialogNumber = 0;
-  charNumber = 0;
- 
-  cleaner(): void {
-    this.actualSpeaker = null;
-    this.narration = [];
-    this.paragraphNumber = 0;
-    this.paragraph = "";
-    this.dialogNumber = 0;
-    this.charNumber = 0;
-    this.dialogs = [];
-  }
-
-  isPendingParagraphsToLoad(){
-    return this.paragraphNumber < this.narration.length;
-  }
-  getActualParagraph(){
-    return this.narration[this.paragraphNumber];
-  }
-  concatActualParagraphToNarrationText(){
-    this.paragraph += '\n\n' + getStr(lambdaConverter( this.getActualParagraph() ));
-  }
-  cleanNarration(){
-    this.narration = [];
-    this.paragraphNumber = 0;
-    this.paragraph = "";
-  }
-
-
-
-  isPendingDialogsToLoad():boolean{
-    return this.dialogNumber+1 < this.dialogs.length;
-  }
-  loadNextDialog():void{
-    this.dialogNumber++;
-    this.charNumber = 0;
-  }
-  isPendingCharsInActualDialog():boolean{
-    //number of chars joined to the showing text < Number of chars in actual dialog
-    return this.charNumber < this.dialogs[this.dialogNumber].length;
-  }
-  getActualDialogChar(){
-    return this.dialogs[this.dialogNumber][this.charNumber];
-  }
-
-  cleanActorDialogs():void{
-    this.dialogNumber = 0;
-    this.charNumber = 0;
-    this.dialogs = [];
   }
 }

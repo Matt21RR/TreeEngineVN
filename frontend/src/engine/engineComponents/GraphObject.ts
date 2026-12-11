@@ -22,6 +22,8 @@ class GraphObjectDataType{
     enabled : "boolean",//requires recalculation
 
     text : ["function","string","null"],
+    //chars of text shown (typewriter): the text is laid out complete and only this many are drawn
+    visibleChars : ["number","null"],
     fitContent: "boolean",
     center : "boolean",
     verticalCenter: "boolean",
@@ -68,6 +70,7 @@ class GraphObject extends GraphObjectDataType{
   _enabled:boolean;
 
   _text:Function|string|null;
+  _visibleChars:number|null;
   _fitContent:boolean;
   _center:boolean;
   _verticalCenter:boolean;
@@ -165,6 +168,7 @@ class GraphObject extends GraphObjectDataType{
     this._enabled =         graphInfo.enabled ?? false;//exclude from calculation and renderin
 
     this._text =            "text" in graphInfo ? graphInfo.text : null;
+    this._visibleChars =    graphInfo.visibleChars ?? null;
     this._fitContent =      graphInfo.fitContent ?? false;
     this._center =          graphInfo.center ?? false;
     this._verticalCenter =  graphInfo.verticalCenter ?? false;
@@ -252,6 +256,9 @@ class GraphObject extends GraphObjectDataType{
   set text(x) {
     this._text = lambdaConverter(x);
   }
+
+  get visibleChars() {return this._visibleChars;}
+  set visibleChars(x:number|null) {this._visibleChars = x;}
 
   set fitContent(x:boolean){this._fitContent = x;}
   get fitContent(){return this._fitContent;}
